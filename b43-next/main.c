@@ -35,6 +35,7 @@
 #include <linux/slab.h>
 #include <linux/unaligned.h>
 #include <linux/bitfield.h>
+#include <linux/of_net.h>
 
 #include "b43.h"
 #include "main.h"
@@ -8264,13 +8265,38 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	WRITE_ONCE(wl->radar_region, region);
 }
 
+/*
+ * An address from the firmware node (mac-address, local-mac-address or an
+ * NVMEM cell) overrides the SPROM one. A card on a PCI bus has no node of
+ * its own, so the node of the PCI device it sits on is tried as well.
+ */
+static int b43_get_mac_address(struct b43_bus_dev *dev, u8 *mac)
+{
+	struct device *d = dev->dev;
+	int err;
+
+	err = of_get_mac_address(d->of_node, mac);
+	if (err == -ENODEV && d->parent)
+		err = of_get_mac_address(d->parent->of_node, mac);
+	return err;
+}
+
 static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 {
 	struct ssbn_sprom *sprom = dev->bus_sprom;
 	struct ieee80211_hw *hw;
 	struct b43_wl *wl;
+	u8 mac[ETH_ALEN];
 	char chip_name[6];
 	int queue_num;
+	int err;
+
+	err = b43_get_mac_address(dev, mac);
+	if (err == -EPROBE_DEFER)
+		return ERR_PTR(err);
+	if (err)
+		ether_addr_copy(mac, is_valid_ether_addr(sprom->et1mac) ?
+				     sprom->et1mac : sprom->il0mac);
 
 	hw = ieee80211_alloc_hw(sizeof(*wl), &b43_hw_ops);
 	if (!hw) {
@@ -8309,15 +8335,13 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		 * under Broadcom's driver. Userspace assigns the list to the
 		 * APs in order.
 		 */
-		const u8 *fac = is_valid_ether_addr(sprom->et1mac) ?
-				sprom->et1mac : sprom->il0mac;
 		unsigned int i;
 
-		ether_addr_copy(wl->mbss_addrs[0].addr, fac);
+		ether_addr_copy(wl->mbss_addrs[0].addr, mac);
 		for (i = 1; i < B43_MBSS_MAX; i++) {
 			u8 *a = wl->mbss_addrs[i].addr;
 
-			ether_addr_copy(a, fac);
+			ether_addr_copy(a, mac);
 			a[0] |= 0x02;
 			a[5] = (a[5] & ~(B43_MBSS_MAX - 1)) |
 			       ((a[5] + i) & (B43_MBSS_MAX - 1));
@@ -8325,10 +8349,8 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		SET_IEEE80211_PERM_ADDR(hw, wl->mbss_addrs[0].addr);
 		hw->wiphy->addresses = wl->mbss_addrs;
 		hw->wiphy->n_addresses = B43_MBSS_MAX;
-	} else if (is_valid_ether_addr(sprom->et1mac)) {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->et1mac);
 	} else {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->il0mac);
+		SET_IEEE80211_PERM_ADDR(hw, mac);
 	}
 
 	/* Initialize struct b43_wl */
