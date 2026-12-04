@@ -94,7 +94,7 @@ static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac;
 
-	phy_ac = kzalloc_obj(*phy_ac);
+	phy_ac = devm_kzalloc(dev->dev->dev, sizeof(*phy_ac), GFP_KERNEL);
 	if (!phy_ac)
 		return -ENOMEM;
 	dev->phy.ac = phy_ac;
@@ -119,8 +119,6 @@ static void b43_phy_ac_op_free(struct b43_wldev *dev)
 	if (phy_ac && phy_ac->chipctl_set)
 		bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL,
 			       ~phy_ac->chipctl_set);
-	kfree(phy_ac);
-	phy->ac = NULL;
 }
 
 static void b43_phy_ac_chipctl_set(struct b43_wldev *dev, u32 bits)
@@ -231,7 +229,7 @@ static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 	 * - the PMU request that preamble leaves raised until the first
 	 *   bring-up, since no reset lowers the chipcommon bit.
 	 *
-	 * Both are zeroed by the kzalloc in op_allocate().
+	 * Both are zeroed by the devm_kzalloc in op_allocate().
 	 */
 	attached = phy_ac->attach_preamble_done;
 	pmu_req = phy_ac->status_mask & B43_PHY_AC_STATE_PMU_REQ;

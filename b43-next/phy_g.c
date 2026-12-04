@@ -2379,7 +2379,7 @@ u8 *b43_generate_dyn_tssi2dbm_tab(struct b43_wldev *dev,
 	u8 *tab;
 	int err;
 
-	tab = kmalloc(64, GFP_KERNEL);
+	tab = devm_kmalloc(dev->dev->dev, 64, GFP_KERNEL);
 	if (!tab) {
 		b43err(dev->wl, "Could not allocate memory "
 		       "for tssi2dbm table\n");
@@ -2390,7 +2390,7 @@ u8 *b43_generate_dyn_tssi2dbm_tab(struct b43_wldev *dev,
 		if (err) {
 			b43err(dev->wl, "Could not generate "
 			       "tssi2dBm table\n");
-			kfree(tab);
+			devm_kfree(dev->dev->dev, tab);
 			return NULL;
 		}
 	}
@@ -2412,8 +2412,6 @@ static int b43_gphy_init_tssi2dbm_table(struct b43_wldev *dev)
 	B43_WARN_ON((dev->dev->chip_id == 0x4301) &&
 		    (phy->radio_ver != 0x2050)); /* Not supported anymore */
 
-	gphy->dyn_tssi_tbl = false;
-
 	if (pab0 != 0 && pab1 != 0 && pab2 != 0 &&
 	    pab0 != -1 && pab1 != -1 && pab2 != -1) {
 		/* The pabX values are set in SPROM. Use them. */
@@ -2427,7 +2425,6 @@ static int b43_gphy_init_tssi2dbm_table(struct b43_wldev *dev)
 							       pab1, pab2);
 		if (!gphy->tssi2dbm)
 			return -ENOMEM;
-		gphy->dyn_tssi_tbl = true;
 	} else {
 		/* pabX values not set in SPROM. */
 		gphy->tgt_idle_tssi = 52;
@@ -2441,34 +2438,18 @@ static int b43_gphy_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_g *gphy;
 	struct b43_txpower_lo_control *lo;
-	int err;
 
-	gphy = kzalloc_obj(*gphy);
-	if (!gphy) {
-		err = -ENOMEM;
-		goto error;
-	}
+	gphy = devm_kzalloc(dev->dev->dev, sizeof(*gphy), GFP_KERNEL);
+	if (!gphy)
+		return -ENOMEM;
 	dev->phy.g = gphy;
 
-	lo = kzalloc_obj(*lo);
-	if (!lo) {
-		err = -ENOMEM;
-		goto err_free_gphy;
-	}
+	lo = devm_kzalloc(dev->dev->dev, sizeof(*lo), GFP_KERNEL);
+	if (!lo)
+		return -ENOMEM;
 	gphy->lo_control = lo;
 
-	err = b43_gphy_init_tssi2dbm_table(dev);
-	if (err)
-		goto err_free_lo;
-
-	return 0;
-
-err_free_lo:
-	kfree(lo);
-err_free_gphy:
-	kfree(gphy);
-error:
-	return err;
+	return b43_gphy_init_tssi2dbm_table(dev);
 }
 
 static void b43_gphy_op_prepare_structs(struct b43_wldev *dev)
@@ -2516,22 +2497,6 @@ static void b43_gphy_op_prepare_structs(struct b43_wldev *dev)
 	/* Local Osciallator structure */
 	lo->tx_bias = 0xFF;
 	INIT_LIST_HEAD(&lo->calib_list);
-}
-
-static void b43_gphy_op_free(struct b43_wldev *dev)
-{
-	struct b43_phy *phy = &dev->phy;
-	struct b43_phy_g *gphy = phy->g;
-
-	kfree(gphy->lo_control);
-
-	if (gphy->dyn_tssi_tbl)
-		kfree(gphy->tssi2dbm);
-	gphy->dyn_tssi_tbl = false;
-	gphy->tssi2dbm = NULL;
-
-	kfree(gphy);
-	dev->phy.g = NULL;
 }
 
 static int b43_gphy_op_prepare_hardware(struct b43_wldev *dev)
@@ -3090,7 +3055,6 @@ B43_CAL_TABLE(b43_gphy_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_g = {
 	.allocate		= b43_gphy_op_allocate,
-	.free			= b43_gphy_op_free,
 	.prepare_structs	= b43_gphy_op_prepare_structs,
 	.prepare_hardware	= b43_gphy_op_prepare_hardware,
 	.init			= b43_gphy_op_init,

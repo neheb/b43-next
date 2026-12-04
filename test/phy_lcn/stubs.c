@@ -35,6 +35,11 @@ void *__kmalloc_cache_noprof(struct kmem_cache *s, gfp_t flags, size_t size)
 	UNREACHED("kmalloc");
 	return NULL;
 }
+void *devm_kmalloc(struct device *dev, size_t size, gfp_t gfp)
+{
+	UNREACHED("devm_kmalloc");
+	return NULL;
+}
 struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 1];
 void mutex_lock(struct mutex *lock) { }
 void mutex_unlock(struct mutex *lock) { }

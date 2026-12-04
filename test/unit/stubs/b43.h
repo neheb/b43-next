@@ -248,6 +248,7 @@ struct b43_bus_dev {
 	u16 board_type;	/* come in-tree (bus.h) */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
+	struct device *dev;
 };
 
 /*

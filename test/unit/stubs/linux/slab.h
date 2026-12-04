@@ -21,4 +21,12 @@ static inline void kfree(const void *p) { free((void *)p); }
  */
 #define kzalloc_obj(obj) kzalloc(sizeof(obj), GFP_KERNEL)
 
+/* No driver unbind in the tests: devm memory lives until the process exits. */
+struct device;
+static inline void *devm_kzalloc(struct device *dev __attribute__((unused)),
+				 size_t sz, gfp_t f)
+{
+	return kzalloc(sz, f);
+}
+
 #endif

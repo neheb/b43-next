@@ -1778,7 +1778,7 @@ static int b43_phy_ht_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ht *phy_ht;
 
-	phy_ht = kzalloc_obj(*phy_ht);
+	phy_ht = devm_kzalloc(dev->dev->dev, sizeof(*phy_ht), GFP_KERNEL);
 	if (!phy_ht)
 		return -ENOMEM;
 	dev->phy.ht = phy_ht;
@@ -2026,15 +2026,6 @@ static int b43_phy_ht_op_init(struct b43_wldev *dev)
 	phy_ht->home_type = b43_phy_ht_tune_type(dev);
 
 	return 0;
-}
-
-static void b43_phy_ht_op_free(struct b43_wldev *dev)
-{
-	struct b43_phy *phy = &dev->phy;
-	struct b43_phy_ht *phy_ht = phy->ht;
-
-	kfree(phy_ht);
-	phy->ht = NULL;
 }
 
 /* https://bcm-v4.sipsolutions.net/802.11/Radio/Switch%20Radio */
@@ -3128,7 +3119,6 @@ B43_CAL_TABLE(b43_phy_ht_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_ht = {
 	.allocate		= b43_phy_ht_op_allocate,
-	.free			= b43_phy_ht_op_free,
 	.prepare_structs	= b43_phy_ht_op_prepare_structs,
 	.init			= b43_phy_ht_op_init,
 	.phy_maskset		= b43_phy_ht_op_maskset,

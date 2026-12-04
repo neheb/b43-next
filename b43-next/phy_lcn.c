@@ -2168,21 +2168,12 @@ static int b43_phy_lcn_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_lcn *phy_lcn;
 
-	phy_lcn = kzalloc_obj(*phy_lcn);
+	phy_lcn = devm_kzalloc(dev->dev->dev, sizeof(*phy_lcn), GFP_KERNEL);
 	if (!phy_lcn)
 		return -ENOMEM;
 	dev->phy.lcn = phy_lcn;
 
 	return 0;
-}
-
-static void b43_phy_lcn_op_free(struct b43_wldev *dev)
-{
-	struct b43_phy *phy = &dev->phy;
-	struct b43_phy_lcn *phy_lcn = phy->lcn;
-
-	kfree(phy_lcn);
-	phy->lcn = NULL;
 }
 
 static void b43_phy_lcn_op_prepare_structs(struct b43_wldev *dev)
@@ -2525,7 +2516,6 @@ B43_CAL_TABLE(b43_phy_lcn_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_lcn = {
 	.allocate		= b43_phy_lcn_op_allocate,
-	.free			= b43_phy_lcn_op_free,
 	.prepare_structs	= b43_phy_lcn_op_prepare_structs,
 	.init			= b43_phy_lcn_op_init,
 	.phy_maskset		= b43_phy_lcn_op_maskset,

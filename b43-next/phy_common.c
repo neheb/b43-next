@@ -89,7 +89,8 @@ void b43_phy_work_cancel(struct b43_wldev *dev)
 void b43_phy_free(struct b43_wldev *dev)
 {
 	b43_phy_work_cancel(dev);
-	dev->phy.ops->free(dev);
+	if (dev->phy.ops->free)
+		dev->phy.ops->free(dev);
 	dev->phy.ops = NULL;
 }
 

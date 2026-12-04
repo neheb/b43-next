@@ -65,7 +65,7 @@ static int b43_lpphy_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy;
 
-	lpphy = kzalloc_obj(*lpphy);
+	lpphy = devm_kzalloc(dev->dev->dev, sizeof(*lpphy), GFP_KERNEL);
 	if (!lpphy)
 		return -ENOMEM;
 	dev->phy.lp = lpphy;
@@ -82,14 +82,6 @@ static void b43_lpphy_op_prepare_structs(struct b43_wldev *dev)
 	lpphy->antenna = B43_ANTENNA_DEFAULT;
 
 	//TODO
-}
-
-static void b43_lpphy_op_free(struct b43_wldev *dev)
-{
-	struct b43_phy_lp *lpphy = dev->phy.lp;
-
-	kfree(lpphy);
-	dev->phy.lp = NULL;
 }
 
 /* https://bcm-v4.sipsolutions.net/802.11/PHY/LP/ReadBandSrom */
@@ -2741,7 +2733,6 @@ B43_CAL_TABLE(lpphy_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_lp = {
 	.allocate		= b43_lpphy_op_allocate,
-	.free			= b43_lpphy_op_free,
 	.prepare_structs	= b43_lpphy_op_prepare_structs,
 	.init			= b43_lpphy_op_init,
 	.phy_maskset		= b43_lpphy_op_maskset,

@@ -311,6 +311,10 @@ void *__kmalloc_noprof(size_t size, gfp_t flags)
 {
 	return arena_alloc(size);
 }
+void *devm_kmalloc(struct device *dev, size_t size, gfp_t gfp)
+{
+	return arena_alloc(size);
+}
 
 struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 1];
 void mutex_lock(struct mutex *lock) { }

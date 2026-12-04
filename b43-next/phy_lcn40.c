@@ -63,14 +63,9 @@ static int b43_phy_lcn40_op_allocate(struct b43_wldev *dev)
 			"0, 1, 0 or 1, below 0x80\n", sprom->ant_available_bg,
 			sprom->fem.ghz2.tssipos, sprom->txchain, sprom->rxchain,
 			sprom->core_pwr_info[0].maxpwr_2g);
-	dev->phy.lcn40 = kzalloc_obj(*dev->phy.lcn40);
+	dev->phy.lcn40 = devm_kzalloc(dev->dev->dev, sizeof(*dev->phy.lcn40),
+				      GFP_KERNEL);
 	return dev->phy.lcn40 ? 0 : -ENOMEM;
-}
-
-static void b43_phy_lcn40_op_free(struct b43_wldev *dev)
-{
-	kfree(dev->phy.lcn40);
-	dev->phy.lcn40 = NULL;
 }
 
 static void b43_phy_lcn40_op_prepare_structs(struct b43_wldev *dev)
@@ -2582,7 +2577,6 @@ B43_CAL_TABLE(b43_phy_lcn40_cal_entries) = {
 
 const struct b43_phy_operations b43_phyops_lcn40 = {
 	.allocate		= b43_phy_lcn40_op_allocate,
-	.free			= b43_phy_lcn40_op_free,
 	.prepare_structs	= b43_phy_lcn40_op_prepare_structs,
 	.init			= b43_phy_lcn40_op_init,
 	.phy_read		= b43_phy_lcn40_op_read,
