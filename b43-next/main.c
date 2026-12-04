@@ -8395,26 +8395,20 @@ static int b43_bcma_probe(struct bcmn_device *core)
 		return -ENODEV;
 
 	wl = b43_wireless_init(dev);
-	if (IS_ERR(wl)) {
-		err = PTR_ERR(wl);
-		goto bcmn_out;
-	}
+	if (IS_ERR(wl))
+		return PTR_ERR(wl);
 
 	err = b43_one_core_attach(dev, wl);
-	if (err)
-		goto bcmn_err_wireless_exit;
+	if (err) {
+		ieee80211_free_hw(wl->hw);
+		return err;
+	}
 
 	/* setup and start work to load firmware */
 	INIT_WORK(&wl->firmware_load, b43_request_firmware);
 	schedule_work(&wl->firmware_load);
 
-	return err;
-
-bcmn_err_wireless_exit:
-	ieee80211_free_hw(wl->hw);
-bcmn_out:
-	kfree(dev);
-	return err;
+	return 0;
 }
 
 static void b43_bcma_remove(struct bcmn_device *core)
@@ -8443,7 +8437,6 @@ static void b43_bcma_remove(struct bcmn_device *core)
 
 	b43_leds_unregister(wl);
 	ieee80211_free_hw(wl->hw);
-	kfree(dev);
 }
 
 static struct bcmn_driver b43_bcma_driver = {
@@ -8469,35 +8462,28 @@ int b43_ssb_probe(struct ssbn_device *sdev, const struct ssbn_device_id *id)
 	wl = ssbn_get_devtypedata(sdev);
 	if (wl) {
 		b43err(NULL, "Dual-core devices are not supported\n");
-		err = -ENOTSUPP;
-		goto err_ssb_kfree_dev;
+		return -ENOTSUPP;
 	}
 
 	b43_sprom_fixup(sdev->bus);
 
 	wl = b43_wireless_init(dev);
-	if (IS_ERR(wl)) {
-		err = PTR_ERR(wl);
-		goto err_ssb_kfree_dev;
-	}
+	if (IS_ERR(wl))
+		return PTR_ERR(wl);
 	ssbn_set_devtypedata(sdev, wl);
 	B43_WARN_ON(ssbn_get_devtypedata(sdev) != wl);
 
 	err = b43_one_core_attach(dev, wl);
-	if (err)
-		goto err_ssb_wireless_exit;
+	if (err) {
+		b43_wireless_exit(dev, wl);
+		return err;
+	}
 
 	/* setup and start work to load firmware */
 	INIT_WORK(&wl->firmware_load, b43_request_firmware);
 	schedule_work(&wl->firmware_load);
 
-	return err;
-
-err_ssb_wireless_exit:
-	b43_wireless_exit(dev, wl);
-err_ssb_kfree_dev:
-	kfree(dev);
-	return err;
+	return 0;
 }
 
 static void b43_ssb_remove(struct ssbn_device *sdev)
@@ -8526,7 +8512,6 @@ static void b43_ssb_remove(struct ssbn_device *sdev)
 
 	b43_leds_unregister(wl);
 	b43_wireless_exit(dev, wl);
-	kfree(dev);
 }
 
 static struct ssbn_driver b43_ssb_driver = {

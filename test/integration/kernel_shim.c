@@ -291,6 +291,12 @@ void *__kmalloc_large_noprof(unsigned long size, unsigned int flags)
 	return calloc(1, size ? size : 1);
 }
 
+/* No unbind in the harness: devm memory lives until the process exits. */
+void *devm_kmalloc(void *dev, unsigned long size, unsigned int flags)
+{
+	return calloc(1, size ? size : 1);
+}
+
 void kfree(const void *p)
 {
 	free((void *)p);

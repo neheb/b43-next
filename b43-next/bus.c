@@ -74,7 +74,8 @@ void b43_bus_bcma_block_write(struct b43_bus_dev *dev, const void *buffer,
 
 struct b43_bus_dev *b43_bus_dev_bcma_init(struct bcmn_device *core)
 {
-	struct b43_bus_dev *dev = kzalloc_obj(*dev);
+	struct b43_bus_dev *dev = devm_kzalloc(&core->dev, sizeof(*dev),
+						 GFP_KERNEL);
 	if (!dev)
 		return NULL;
 
@@ -183,7 +184,7 @@ struct b43_bus_dev *b43_bus_dev_ssb_init(struct ssbn_device *sdev)
 {
 	struct b43_bus_dev *dev;
 
-	dev = kzalloc_obj(*dev);
+	dev = devm_kzalloc(sdev->dev, sizeof(*dev), GFP_KERNEL);
 	if (!dev)
 		return NULL;
 
