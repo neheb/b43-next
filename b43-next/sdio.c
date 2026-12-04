@@ -139,7 +139,7 @@ static int b43_sdio_probe(struct sdio_func *func,
 	}
 	sdio_release_host(func);
 
-	sdio = kzalloc_obj(*sdio);
+	sdio = devm_kzalloc(&func->dev, sizeof(*sdio), GFP_KERNEL);
 	if (!sdio) {
 		error = -ENOMEM;
 		dev_err(&func->dev, "failed to allocate ssb bus\n");
@@ -150,14 +150,12 @@ static int b43_sdio_probe(struct sdio_func *func,
 	if (error) {
 		dev_err(&func->dev, "failed to register ssb sdio bus,"
 			" error %d\n", error);
-		goto err_free_ssb;
+		goto err_disable_func;
 	}
 	sdio_set_drvdata(func, sdio);
 
 	return 0;
 
-err_free_ssb:
-	kfree(sdio);
 err_disable_func:
 	sdio_claim_host(func);
 	sdio_disable_func(func);
@@ -175,7 +173,6 @@ static void b43_sdio_remove(struct sdio_func *func)
 	sdio_claim_host(func);
 	sdio_disable_func(func);
 	sdio_release_host(func);
-	kfree(sdio);
 	sdio_set_drvdata(func, NULL);
 }
 
