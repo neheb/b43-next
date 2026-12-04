@@ -8164,17 +8164,16 @@ static void b43_one_core_detach(struct b43_bus_dev *dev)
 	b43_wireless_core_detach(wldev);
 	list_del(&wldev->list);
 	b43_bus_set_wldev(dev, NULL);
-	kfree(wldev);
 }
 
 static int b43_one_core_attach(struct b43_bus_dev *dev, struct b43_wl *wl)
 {
 	struct b43_wldev *wldev;
-	int err = -ENOMEM;
+	int err;
 
-	wldev = kzalloc_obj(*wldev);
+	wldev = devm_kzalloc(dev->dev, sizeof(*wldev), GFP_KERNEL);
 	if (!wldev)
-		goto out;
+		return -ENOMEM;
 
 	wldev->use_pio = b43_modparam_pio;
 	wldev->dev = dev;
@@ -8188,17 +8187,12 @@ static int b43_one_core_attach(struct b43_bus_dev *dev, struct b43_wl *wl)
 
 	err = b43_wireless_core_attach(wldev);
 	if (err)
-		goto err_kfree_wldev;
+		return err;
 
 	b43_bus_set_wldev(dev, wldev);
 	b43_debugfs_add_device(wldev);
 
-      out:
-	return err;
-
-      err_kfree_wldev:
-	kfree(wldev);
-	return err;
+	return 0;
 }
 
 #define IS_PDEV(pdev, _vendor, _device, _subvendor, _subdevice)		( \
