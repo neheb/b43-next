@@ -27,6 +27,8 @@ void b43_beacon_set_interval(struct b43_wldev *dev, u16 beacon_int);
 
 /* B43_IRQ_BEACON: a template is free for the next beacon. */
 void b43_beacon_irq(struct b43_wldev *dev);
+/* B43_IRQ_TBTT_INDI: the first interface's channel switch countdown. */
+void b43_beacon_csa(struct b43_wldev *dev);
 /* B43_IRQ_TBTT_INDI: true when the TBTT was an AP's and has been handled. */
 bool b43_beacon_tbtt(struct b43_wldev *dev);
 

@@ -69,6 +69,12 @@ static void b43_mbss_beacons(struct b43_wldev *dev)
 		vif = wl->mbss_vif[i];
 		if (!vif || !vif->bss_conf.enable_beacon)
 			continue;
+		/* The beacon with a count of 1 is out: switch, send no more. */
+		if (vif->bss_conf.csa_active &&
+		    ieee80211_beacon_cntdwn_is_complete(vif, 0)) {
+			ieee80211_csa_finish(vif, 0);
+			continue;
+		}
 		skb = ieee80211_beacon_get(wl->hw, vif, 0);
 		if (!skb)
 			continue;
@@ -405,7 +411,15 @@ void b43_beacon_update(struct b43_wl *wl)
 	if (!b43_beacon_mode(wl))
 		return;
 
-	beacon = ieee80211_beacon_get(wl->hw, wl->vif, 0);
+	/*
+	 * ieee80211_beacon_get() counts a channel switch down once per call.
+	 * The TIM changes more often than once per beacon, so while a switch
+	 * counts down, the count is left to b43_beacon_csa().
+	 */
+	if (wl->vif->bss_conf.csa_active)
+		beacon = ieee80211_beacon_get_template(wl->hw, wl->vif, NULL, 0);
+	else
+		beacon = ieee80211_beacon_get(wl->hw, wl->vif, 0);
 	if (unlikely(!beacon))
 		return;
 
@@ -437,6 +451,26 @@ void b43_beacon_set_interval(struct b43_wldev *dev, u16 beacon_int)
 	}
 	b43_time_unlock(dev);
 	b43dbg(dev->wl, "Set beacon interval to %u\n", beacon_int);
+}
+
+/*
+ * A TBTT while the first interface counts a channel switch down: the
+ * microcode has sent the template, so the next beacon carries the next
+ * count. After the beacon with a count of 1, mac80211 makes the switch.
+ */
+void b43_beacon_csa(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+	struct ieee80211_vif *vif = wl->vif;
+
+	if (!b43_beacon_mode(wl) || !vif->bss_conf.csa_active)
+		return;
+	if (ieee80211_beacon_cntdwn_is_complete(vif, 0)) {
+		ieee80211_csa_finish(vif, 0);
+		return;
+	}
+	ieee80211_beacon_update_cntdwn(vif, 0);
+	b43_beacon_update(wl);
 }
 
 /* An AP's TBTT: the further APs' beacons. */

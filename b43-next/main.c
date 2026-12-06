@@ -2338,6 +2338,7 @@ generate_new:
 
 static void handle_irq_tbtt_indication(struct b43_wldev *dev)
 {
+	b43_beacon_csa(dev);
 	if (b43_beacon_tbtt(dev)) {
 		/* An AP: the further APs' beacons are queued. */
 	} else if (dev->phy.nphy_ht &&
@@ -8310,6 +8311,13 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		BIT(NL80211_IFTYPE_ADHOC);
 
 	hw->wiphy->flags |= WIPHY_FLAG_IBSS_RSN;
+	/*
+	 * Channel switches as AP, mesh point and in an IBSS: the beacons
+	 * count down (b43_beacon_csa(), b43_mbss_beacons()), and the switch
+	 * itself is a channel change in b43_op_config(). mac80211 answers
+	 * probe requests itself, with the count in them.
+	 */
+	hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		hw->wiphy->reg_notifier = b43_reg_notifier;
 
