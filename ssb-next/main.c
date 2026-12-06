@@ -24,94 +24,30 @@
 #include <linux/mmc/sdio_func.h>
 #include <linux/slab.h>
 
-/* Temporary list of yet-to-be-attached buses */
-static LIST_HEAD(attach_queue);
 /* List if running buses */
 static LIST_HEAD(buses);
 /* Software ID counter */
 static unsigned int next_busnumber;
-/* buses_mutes locks the two buslists and the next_busnumber.
- * Don't lock this directly, but use ssbn_buses_[un]lock() below.
- */
+/* buses_mutex locks the bus list and the next_busnumber */
 static DEFINE_MUTEX(buses_mutex);
 
-/* There are differences in the codeflow, if the bus is
- * initialized from early boot, as various needed services
- * are not available early. This is a mechanism to delay
- * these initializations to after early boot has finished.
- * It's also used to avoid mutex locking, as that's not
- * available and needed early.
- */
-static bool ssbn_is_early_boot = 1;
-
-static void ssbn_buses_lock(void);
-static void ssbn_buses_unlock(void);
+/* The driver of the cores the bus does not handle itself: b43 */
+static struct ssbn_driver *ssbn_drv;
 
 #ifdef CONFIG_SSBN_PCIHOST
 struct ssbn_bus *ssbn_pci_dev_to_bus(struct pci_dev *pdev)
 {
 	struct ssbn_bus *bus;
 
-	ssbn_buses_lock();
+	guard(mutex)(&buses_mutex);
 	list_for_each_entry(bus, &buses, list) {
 		if (bus->bustype == SSBN_BUSTYPE_PCI &&
 		    bus->host_pci == pdev)
-			goto found;
+			return bus;
 	}
-	bus = NULL;
-found:
-	ssbn_buses_unlock();
-
-	return bus;
+	return NULL;
 }
 #endif /* CONFIG_SSBN_PCIHOST */
-
-static struct ssbn_device *ssbn_device_get(struct ssbn_device *dev)
-{
-	if (dev)
-		get_device(dev->dev);
-	return dev;
-}
-
-static void ssbn_device_put(struct ssbn_device *dev)
-{
-	if (dev)
-		put_device(dev->dev);
-}
-
-static int ssbn_device_resume(struct device *dev)
-{
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	struct ssbn_driver *ssbn_drv;
-	int err = 0;
-
-	if (dev->driver) {
-		ssbn_drv = drv_to_ssb_drv(dev->driver);
-		if (ssbn_drv && ssbn_drv->resume)
-			err = ssbn_drv->resume(ssbn_dev);
-		if (err)
-			goto out;
-	}
-out:
-	return err;
-}
-
-static int ssbn_device_suspend(struct device *dev, pm_message_t state)
-{
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	struct ssbn_driver *ssbn_drv;
-	int err = 0;
-
-	if (dev->driver) {
-		ssbn_drv = drv_to_ssb_drv(dev->driver);
-		if (ssbn_drv && ssbn_drv->suspend)
-			err = ssbn_drv->suspend(ssbn_dev, state);
-		if (err)
-			goto out;
-	}
-out:
-	return err;
-}
 
 int ssbn_bus_resume(struct ssbn_bus *bus)
 {
@@ -154,8 +90,6 @@ int ssbn_bus_suspend(struct ssbn_bus *bus)
  */
 int ssbn_devices_freeze(struct ssbn_bus *bus, struct ssbn_freeze_context *ctx)
 {
-	struct ssbn_device *sdev;
-	struct ssbn_driver *sdrv;
 	unsigned int i;
 
 	memset(ctx, 0, sizeof(*ctx));
@@ -163,17 +97,9 @@ int ssbn_devices_freeze(struct ssbn_bus *bus, struct ssbn_freeze_context *ctx)
 	WARN_ON(bus->nr_devices > ARRAY_SIZE(ctx->device_frozen));
 
 	for (i = 0; i < bus->nr_devices; i++) {
-		sdev = ssbn_device_get(&bus->devices[i]);
-
-		if (!sdev->dev || !sdev->dev->driver ||
-		    !device_is_registered(sdev->dev)) {
-			ssbn_device_put(sdev);
+		if (!bus->devices[i].dev)
 			continue;
-		}
-		sdrv = drv_to_ssb_drv(sdev->dev->driver);
-		if (WARN_ON(!sdrv->remove))
-			continue;
-		sdrv->remove(sdev);
+		ssbn_drv->remove(&bus->devices[i]);
 		ctx->device_frozen[i] = 1;
 	}
 
@@ -190,7 +116,6 @@ int ssbn_devices_thaw(struct ssbn_freeze_context *ctx)
 {
 	struct ssbn_bus *bus = ctx->bus;
 	struct ssbn_device *sdev;
-	struct ssbn_driver *sdrv;
 	unsigned int i;
 	int err, result = 0;
 
@@ -199,62 +124,20 @@ int ssbn_devices_thaw(struct ssbn_freeze_context *ctx)
 			continue;
 		sdev = &bus->devices[i];
 
-		if (WARN_ON(!sdev->dev || !sdev->dev->driver))
-			continue;
-		sdrv = drv_to_ssb_drv(sdev->dev->driver);
-		if (WARN_ON(!sdrv || !sdrv->probe))
-			continue;
-
-		err = sdrv->probe(sdev, &sdev->id);
+		err = ssbn_drv->probe(sdev, &sdev->id);
 		if (err) {
-			dev_err(sdev->dev,
-				"Failed to thaw device %s\n",
+			dev_err(sdev->dev, "Failed to thaw device %s\n",
 				dev_name(sdev->dev));
+			device_unregister(sdev->dev);
+			sdev->dev = NULL;
 			result = err;
 		}
-		ssbn_device_put(sdev);
+
 	}
 
 	return result;
 }
 #endif /* CONFIG_SSBN_SPROM */
-
-static void ssbn_device_shutdown(struct device *dev)
-{
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	struct ssbn_driver *ssbn_drv;
-
-	if (!dev->driver)
-		return;
-	ssbn_drv = drv_to_ssb_drv(dev->driver);
-	if (ssbn_drv && ssbn_drv->shutdown)
-		ssbn_drv->shutdown(ssbn_dev);
-}
-
-static void ssbn_device_remove(struct device *dev)
-{
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	struct ssbn_driver *ssbn_drv = drv_to_ssb_drv(dev->driver);
-
-	if (ssbn_drv && ssbn_drv->remove)
-		ssbn_drv->remove(ssbn_dev);
-	ssbn_device_put(ssbn_dev);
-}
-
-static int ssbn_device_probe(struct device *dev)
-{
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	struct ssbn_driver *ssbn_drv = drv_to_ssb_drv(dev->driver);
-	int err = 0;
-
-	ssbn_device_get(ssbn_dev);
-	if (ssbn_drv && ssbn_drv->probe)
-		err = ssbn_drv->probe(ssbn_dev, &ssbn_dev->id);
-	if (err)
-		ssbn_device_put(ssbn_dev);
-
-	return err;
-}
 
 static int ssbn_match_devid(const struct ssbn_device_id *tabid,
 			   const struct ssbn_device_id *devid)
@@ -271,93 +154,16 @@ static int ssbn_match_devid(const struct ssbn_device_id *tabid,
 	return 1;
 }
 
-static int ssbn_bus_match(struct device *dev, const struct device_driver *drv)
+static bool ssbn_driver_match(const struct ssbn_driver *drv,
+			      const struct ssbn_device *sdev)
 {
-	struct ssbn_device *ssbn_dev = dev_to_ssb_dev(dev);
-	const struct ssbn_driver *ssbn_drv = drv_to_ssb_drv(drv);
 	const struct ssbn_device_id *id;
 
-	for (id = ssbn_drv->id_table;
-	     id->vendor || id->coreid || id->revision;
-	     id++) {
-		if (ssbn_match_devid(id, &ssbn_dev->id))
-			return 1; /* found */
+	for (id = drv->id_table; id->vendor || id->coreid || id->revision; id++) {
+		if (ssbn_match_devid(id, &sdev->id))
+			return true;
 	}
-
-	return 0;
-}
-
-static int ssbn_device_uevent(const struct device *dev, struct kobj_uevent_env *env)
-{
-	const struct ssbn_device *ssbn_dev;
-
-	if (!dev)
-		return -ENODEV;
-
-	ssbn_dev = dev_to_ssb_dev(dev);
-
-	return add_uevent_var(env,
-			     "MODALIAS=ssbn:v%04Xid%04Xrev%02X",
-			     ssbn_dev->id.vendor, ssbn_dev->id.coreid,
-			     ssbn_dev->id.revision);
-}
-
-#define ssbn_config_attr(attrib, field, format_string) \
-static ssize_t \
-attrib##_show(struct device *dev, struct device_attribute *attr, char *buf) \
-{ \
-	return sysfs_emit(buf, format_string, dev_to_ssb_dev(dev)->field); \
-} \
-static DEVICE_ATTR_RO(attrib);
-
-ssbn_config_attr(core_num, core_index, "%u\n")
-ssbn_config_attr(coreid, id.coreid, "0x%04x\n")
-ssbn_config_attr(vendor, id.vendor, "0x%04x\n")
-ssbn_config_attr(revision, id.revision, "%u\n")
-ssbn_config_attr(irq, irq, "%u\n")
-static ssize_t
-name_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	return sysfs_emit(buf, "%s\n",
-			  ssbn_core_name(dev_to_ssb_dev(dev)->id.coreid));
-}
-static DEVICE_ATTR_RO(name);
-
-static struct attribute *ssbn_device_attrs[] = {
-	&dev_attr_name.attr,
-	&dev_attr_core_num.attr,
-	&dev_attr_coreid.attr,
-	&dev_attr_vendor.attr,
-	&dev_attr_revision.attr,
-	&dev_attr_irq.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(ssbn_device);
-
-static const struct bus_type ssbn_bustype = {
-	.name		= "ssb-next",
-	.match		= ssbn_bus_match,
-	.probe		= ssbn_device_probe,
-	.remove		= ssbn_device_remove,
-	.shutdown	= ssbn_device_shutdown,
-	.suspend	= ssbn_device_suspend,
-	.resume		= ssbn_device_resume,
-	.uevent		= ssbn_device_uevent,
-	.dev_groups	= ssbn_device_groups,
-};
-
-static void ssbn_buses_lock(void)
-{
-	/* See the comment at the ssbn_is_early_boot definition */
-	if (!ssbn_is_early_boot)
-		mutex_lock(&buses_mutex);
-}
-
-static void ssbn_buses_unlock(void)
-{
-	/* See the comment at the ssbn_is_early_boot definition */
-	if (!ssbn_is_early_boot)
-		mutex_unlock(&buses_mutex);
+	return false;
 }
 
 static void ssbn_devices_unregister(struct ssbn_bus *bus)
@@ -367,17 +173,20 @@ static void ssbn_devices_unregister(struct ssbn_bus *bus)
 
 	for (i = bus->nr_devices - 1; i >= 0; i--) {
 		sdev = &(bus->devices[i]);
-		if (sdev->dev)
-			device_unregister(sdev->dev);
+		if (!sdev->dev)
+			continue;
+		ssbn_drv->remove(sdev);
+		device_unregister(sdev->dev);
+		sdev->dev = NULL;
 	}
 }
 
 void ssbn_bus_unregister(struct ssbn_bus *bus)
 {
-	ssbn_buses_lock();
-	ssbn_devices_unregister(bus);
-	list_del(&bus->list);
-	ssbn_buses_unlock();
+	scoped_guard(mutex, &buses_mutex) {
+		ssbn_devices_unregister(bus);
+		list_del(&bus->list);
+	}
 
 	ssbn_iounmap(bus);
 }
@@ -390,20 +199,22 @@ static void ssbn_release_dev(struct device *dev)
 	kfree(devwrap);
 }
 
+/*
+ * Each core the driver takes becomes a device under the host's, the parent
+ * of its wiphy, and is probed here.
+ */
 static int ssbn_devices_register(struct ssbn_bus *bus)
 {
 	struct ssbn_device *sdev;
 	struct device *dev;
 	struct __ssbn_dev_wrapper *devwrap;
-	int i, err = 0;
-	int dev_idx = 0;
+	int i, err;
+	int dev_idx = -1;
 
 	for (i = 0; i < bus->nr_devices; i++) {
 		sdev = &(bus->devices[i]);
 
-		/* We don't register SSB-system devices to the kernel,
-		 * as the drivers for them are built into SSB.
-		 */
+		/* The bus drives its system cores itself */
 		switch (sdev->id.coreid) {
 		case SSBN_DEV_CHIPCOMMON:
 		case SSBN_DEV_PCI:
@@ -414,17 +225,19 @@ static int ssbn_devices_register(struct ssbn_bus *bus)
 		case SSBN_DEV_EXTIF:
 			continue;
 		}
+		dev_idx++;
+		if (!ssbn_drv || !ssbn_driver_match(ssbn_drv, sdev))
+			continue;
 
 		devwrap = kzalloc_obj(*devwrap);
 		if (!devwrap) {
-			err = -ENOMEM;
-			goto error;
+			ssbn_devices_unregister(bus);
+			return -ENOMEM;
 		}
 		dev = &devwrap->dev;
 		devwrap->sdev = sdev;
 
 		dev->release = ssbn_release_dev;
-		dev->bus = &ssbn_bustype;
 		dev_set_name(dev, "ssbn%u:%d", bus->busnumber, dev_idx);
 
 		switch (bus->bustype) {
@@ -435,73 +248,32 @@ static int ssbn_devices_register(struct ssbn_bus *bus)
 			sdev->dma_dev = dev->parent;
 #endif
 			break;
-		case SSBN_BUSTYPE_PCMCIA:
-			break;
 		case SSBN_BUSTYPE_SDIO:
 #ifdef CONFIG_SSBN_SDIOHOST
 			dev->parent = &bus->host_sdio->dev;
 #endif
 			break;
-		case SSBN_BUSTYPE_SSB:
-			dev->dma_mask = &dev->coherent_dma_mask;
-			sdev->dma_dev = dev;
+		default:
 			break;
 		}
 
-		sdev->dev = dev;
 		err = device_register(dev);
 		if (err) {
 			pr_err("Could not register %s\n", dev_name(dev));
-			/* Set dev to NULL to not unregister
-			 * dev on error unwinding.
-			 */
-			sdev->dev = NULL;
 			put_device(dev);
-			goto error;
+			continue;
 		}
-		dev_idx++;
+
+		sdev->dev = dev;
+		err = ssbn_drv->probe(sdev, &sdev->id);
+		if (err) {
+			dev_err(dev, "probe failed: %d\n", err);
+			device_unregister(dev);
+			sdev->dev = NULL;
+		}
 	}
 
 	return 0;
-error:
-	/* Unwind the already registered devices. */
-	ssbn_devices_unregister(bus);
-	return err;
-}
-
-/* Needs ssbn_buses_lock() */
-static int ssbn_attach_queued_buses(void)
-{
-	struct ssbn_bus *bus, *n;
-	int err = 0;
-	int drop_them_all = 0;
-
-	list_for_each_entry_safe(bus, n, &attach_queue, list) {
-		if (drop_them_all) {
-			list_del(&bus->list);
-			continue;
-		}
-		/* Can't init the PCIcore in ssbn_bus_register(), as that
-		 * is too early in boot for embedded systems
-		 * (no udelay() available). So do it here in attach stage.
-		 */
-		err = ssbn_bus_powerup(bus, 0);
-		if (err)
-			goto error;
-		ssbn_pcicore_init(&bus->pcicore);
-		ssbn_bus_may_powerdown(bus);
-
-		err = ssbn_devices_register(bus);
-error:
-		if (err) {
-			drop_them_all = 1;
-			list_del(&bus->list);
-			continue;
-		}
-		list_move_tail(&bus->list, &buses);
-	}
-
-	return err;
 }
 
 static int ssbn_fetch_invariants(struct ssbn_bus *bus,
@@ -540,7 +312,7 @@ ssbn_bus_register(struct ssbn_bus *bus,
 	if (err)
 		goto err_disable_xtal;
 
-	ssbn_buses_lock();
+	mutex_lock(&buses_mutex);
 	bus->busnumber = next_busnumber;
 	/* Scan for devices (cores) */
 	err = ssbn_bus_scan(bus, baseaddr);
@@ -560,32 +332,25 @@ ssbn_bus_register(struct ssbn_bus *bus,
 		ssbn_bus_may_powerdown(bus);
 		goto err_unmap;
 	}
+	ssbn_pcicore_init(&bus->pcicore);
 	ssbn_bus_may_powerdown(bus);
 
-	/* Queue it for attach.
-	 * See the comment at the ssbn_is_early_boot definition.
-	 */
-	list_add_tail(&bus->list, &attach_queue);
-	if (!ssbn_is_early_boot) {
-		/* This is not early boot, so we must attach the bus now */
-		err = ssbn_attach_queued_buses();
-		if (err)
-			goto err_dequeue;
-	}
+	err = ssbn_devices_register(bus);
+	if (err)
+		goto err_unmap;
+	list_add_tail(&bus->list, &buses);
 	next_busnumber++;
-	ssbn_buses_unlock();
+	mutex_unlock(&buses_mutex);
 
 out:
 	return err;
 
-err_dequeue:
-	list_del(&bus->list);
 err_unmap:
 	ssbn_iounmap(bus);
 err_sdio_exit:
 	ssbn_sdio_exit(bus);
+	mutex_unlock(&buses_mutex);
 err_disable_xtal:
-	ssbn_buses_unlock();
 	ssbn_pci_xtal(bus, SSBN_GPIO_XTAL | SSBN_GPIO_PLL, 0);
 	return err;
 }
@@ -636,18 +401,17 @@ int ssbn_bus_sdiobus_register(struct ssbn_bus *bus, struct sdio_func *func,
 }
 #endif /* CONFIG_SSBN_PCMCIAHOST */
 
+/* Before the hosts: they probe the driver's cores as they come */
 int __ssbn_driver_register(struct ssbn_driver *drv, struct module *owner)
 {
-	drv->drv.name = drv->name;
-	drv->drv.bus = &ssbn_bustype;
-	drv->drv.owner = owner;
-
-	return driver_register(&drv->drv);
+	ssbn_drv = drv;
+	return 0;
 }
 
+/* After the hosts, which have removed the cores */
 void ssbn_driver_unregister(struct ssbn_driver *drv)
 {
-	driver_unregister(&drv->drv);
+	ssbn_drv = NULL;
 }
 
 void ssbn_set_devtypedata(struct ssbn_device *dev, void *data)
@@ -1065,38 +829,12 @@ void ssbn_commit_settings(struct ssbn_bus *bus)
 
 int __init ssbn_modinit(void)
 {
-	int err;
-
-	/* See the comment at the ssbn_is_early_boot definition */
-	ssbn_is_early_boot = 0;
-	err = bus_register(&ssbn_bustype);
-	if (err)
-		return err;
-
-	/* Maybe we already registered some buses at early boot.
-	 * Check for this and attach them
-	 */
-	ssbn_buses_lock();
-	err = ssbn_attach_queued_buses();
-	ssbn_buses_unlock();
-	if (err) {
-		bus_unregister(&ssbn_bustype);
-		goto out;
-	}
-
-	err = b43_pci_ssb_bridge_init();
-	if (err) {
+	if (b43_pci_ssb_bridge_init())
 		pr_err("Broadcom 43xx PCI-SSB-bridge initialization failed\n");
-		/* don't fail SSB init because of this */
-	}
-	err = 0;
-out:
-	return err;
+	return 0;
 }
 
 void ssbn_modexit(void)
 {
 	b43_pci_ssb_bridge_exit();
-
-	bus_unregister(&ssbn_bustype);
 }

@@ -422,13 +422,7 @@ struct ssbn_driver {
 
 	int (*probe)(struct ssbn_device *dev, const struct ssbn_device_id *id);
 	void (*remove)(struct ssbn_device *dev);
-	int (*suspend)(struct ssbn_device *dev, pm_message_t state);
-	int (*resume)(struct ssbn_device *dev);
-	void (*shutdown)(struct ssbn_device *dev);
-
-	struct device_driver drv;
 };
-#define drv_to_ssb_drv(_drv) container_of_const(_drv, struct ssbn_driver, drv)
 
 extern int __ssbn_driver_register(struct ssbn_driver *drv, struct module *owner);
 #define ssbn_driver_register(drv) \
@@ -436,7 +430,8 @@ extern int __ssbn_driver_register(struct ssbn_driver *drv, struct module *owner)
 
 extern void ssbn_driver_unregister(struct ssbn_driver *drv);
 
-/* The bus type and its hosts, set up by the init of the module they are in */
+/* The hosts, set up by the init of the module they are in */
+
 int ssbn_modinit(void);
 void ssbn_modexit(void);
 

@@ -8665,27 +8665,29 @@ static int __init b43_debugfs_step_init(void)
 /*
  * Module load steps, in order. Each step's exit undoes its init; a failed
  * load and module unload both run the exits in reverse order.
- * The init pointers are only used by b43_init(). bcma-next probes the
- * cores as its hosts find them, so its driver comes before its hosts.
+ * The init pointers are only used by b43_init(). The buses probe the cores
+ * as their hosts find them, so the drivers come before the hosts, the SDIO
+ * one included.
  */
 static const struct b43_init_step {
 	int (*init)(void);
 	void (*exit)(void);
 } b43_init_steps[] = {
-#if defined(CONFIG_B43_NEXT_SSB) && !defined(CONFIG_B43_NEXT_KERNEL_BUS)
-	{ ssbn_modinit, ssbn_modexit },
-#endif
 	{ b43_debugfs_step_init, b43_debugfs_exit },
-	{ b43_sdio_init, b43_sdio_exit },
 #ifdef CONFIG_B43_NEXT_BCMA
 	{ b43_bcma_driver_init, b43_bcma_driver_exit },
-#ifndef CONFIG_B43_NEXT_KERNEL_BUS
-	{ bcmn_modinit, bcmn_modexit },
 #endif
-#endif
-
 #ifdef CONFIG_B43_NEXT_SSB
 	{ b43_ssb_driver_init, b43_ssb_driver_exit },
+#endif
+	{ b43_sdio_init, b43_sdio_exit },
+#ifndef CONFIG_B43_NEXT_KERNEL_BUS
+#ifdef CONFIG_B43_NEXT_BCMA
+	{ bcmn_modinit, bcmn_modexit },
+#endif
+#ifdef CONFIG_B43_NEXT_SSB
+	{ ssbn_modinit, ssbn_modexit },
+#endif
 #endif
 };
 
