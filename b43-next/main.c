@@ -7909,6 +7909,10 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	if (b43_ampdu_tx_host(dev)) {
 		ieee80211_hw_set(hw, AMPDU_AGGREGATION);
 		hw->max_tx_aggregation_subframes = B43_AMPDU_TX_WINDOW;
+		/* An AP's stations' U-APSD service periods, released by
+		 * b43_op_release_buffered_frames() with the EOSP bit.
+		 */
+		hw->wiphy->flags |= WIPHY_FLAG_AP_UAPSD;
 	}
 	if (b43_nphy_ht_enabled(dev)) {
 		/* mac80211 builds A-MSDUs from what waits (b43_tx_pull()),
@@ -8314,10 +8318,16 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/*
 	 * Channel switches as AP, mesh point and in an IBSS: the beacons
 	 * count down (b43_beacon_csa(), b43_mbss_beacons()), and the switch
-	 * itself is a channel change in b43_op_config(). mac80211 answers
-	 * probe requests itself, with the count in them.
+	 * itself, like a change of width as AP, is a channel change in
+	 * b43_op_config(). mac80211 answers probe requests itself, with the
+	 * count in them.
 	 */
 	hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
+	hw->wiphy->features |= NL80211_FEATURE_AP_MODE_CHAN_WIDTH_CHANGE;
+	/* 802.11h: mac80211 handles the power constraint (b43_update_txpower())
+	 * and the measurement and channel switch frames.
+	 */
+	ieee80211_hw_set(hw, SPECTRUM_MGMT);
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		hw->wiphy->reg_notifier = b43_reg_notifier;
 
