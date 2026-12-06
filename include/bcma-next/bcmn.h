@@ -285,7 +285,7 @@ struct bcmn_device {
 	struct device *dma_dev;
 
 	unsigned int irq;
-	bool dev_registered;
+	bool probed;
 
 	u8 core_index;
 	u8 core_unit;
@@ -318,9 +318,6 @@ struct bcmn_driver {
 	void (*remove)(struct bcmn_device *dev);
 	int (*suspend)(struct bcmn_device *dev);
 	int (*resume)(struct bcmn_device *dev);
-	void (*shutdown)(struct bcmn_device *dev);
-
-	struct device_driver drv;
 };
 extern
 int __bcmn_driver_register(struct bcmn_driver *drv, struct module *owner);
@@ -329,18 +326,9 @@ int __bcmn_driver_register(struct bcmn_driver *drv, struct module *owner);
 
 extern void bcmn_driver_unregister(struct bcmn_driver *drv);
 
-/* The bus type and its PCI host, set up by the init of the module they are in */
+/* The hosts, set up by the init of the module they are in */
 int bcmn_modinit(void);
 void bcmn_modexit(void);
-
-/* module_bcma_driver() - Helper macro for drivers that don't do
- * anything special in module init/exit.  This eliminates a lot of
- * boilerplate.  Each module may only use this macro once, and
- * calling it replaces module_init() and module_exit()
- */
-#define module_bcma_driver(__bcmn_driver) \
-	module_driver(__bcmn_driver, bcmn_driver_register, \
-			bcmn_driver_unregister)
 
 struct bcmn_bus {
 	struct device *dev;

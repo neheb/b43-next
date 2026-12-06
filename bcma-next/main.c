@@ -7,10 +7,6 @@
 
 #include "bcmn_private.h"
 #include <linux/iopoll.h>
-#include <linux/module.h>
-#include <linux/mmc/sdio_func.h>
-#include <linux/platform_device.h>
-#include <linux/pci.h>
 #include <bcma-next/bcmn.h>
 #include <linux/slab.h>
 #include <linux/of_address.h>
@@ -24,56 +20,8 @@ static unsigned int bcmn_bus_next_num;
 /* bcmn_buses_mutex locks the bcmn_bus_next_num */
 static DEFINE_MUTEX(bcmn_buses_mutex);
 
-static int bcmn_bus_match(struct device *dev, const struct device_driver *drv);
-static int bcmn_device_probe(struct device *dev);
-static void bcmn_device_remove(struct device *dev);
-static int bcmn_device_uevent(const struct device *dev, struct kobj_uevent_env *env);
-
-static ssize_t manuf_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	return sysfs_emit(buf, "0x%03X\n", core->id.manuf);
-}
-static DEVICE_ATTR_RO(manuf);
-
-static ssize_t id_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	return sysfs_emit(buf, "0x%03X\n", core->id.id);
-}
-static DEVICE_ATTR_RO(id);
-
-static ssize_t rev_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	return sysfs_emit(buf, "0x%02X\n", core->id.rev);
-}
-static DEVICE_ATTR_RO(rev);
-
-static ssize_t class_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	return sysfs_emit(buf, "0x%X\n", core->id.class);
-}
-static DEVICE_ATTR_RO(class);
-
-static struct attribute *bcmn_device_attrs[] = {
-	&dev_attr_manuf.attr,
-	&dev_attr_id.attr,
-	&dev_attr_rev.attr,
-	&dev_attr_class.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(bcmn_device);
-
-static const struct bus_type bcmn_bus_type = {
-	.name		= "bcma-next",
-	.match		= bcmn_bus_match,
-	.probe		= bcmn_device_probe,
-	.remove		= bcmn_device_remove,
-	.uevent		= bcmn_device_uevent,
-	.dev_groups	= bcmn_device_groups,
-};
+/* The driver of the cores the buses do not handle themselves: b43 */
+static struct bcmn_driver *bcmn_drv;
 
 static u16 bcmn_cc_core_id(struct bcmn_bus *bus)
 {
@@ -189,15 +137,12 @@ static void bcmn_of_fill_device(struct device *parent,
 		core->dev.of_node = node;
 
 	core->irq = bcmn_of_get_irq(parent, core, 0);
-
-	of_dma_configure(&core->dev, node, false);
 }
 
 void bcmn_prepare_core(struct bcmn_bus *bus, struct bcmn_device *core)
 {
 	device_initialize(&core->dev);
 	core->dev.release = bcmn_release_core_dev;
-	core->dev.bus = &bcmn_bus_type;
 	dev_set_name(&core->dev, "bcmn%d:%d", bus->num, core->core_index);
 	core->dev.parent = bus->dev;
 	if (bus->dev)
@@ -209,12 +154,7 @@ void bcmn_prepare_core(struct bcmn_bus *bus, struct bcmn_device *core)
 		core->irq = bus->host_pci->irq;
 		break;
 	case BCMN_HOSTTYPE_SOC:
-		if (IS_ENABLED(CONFIG_OF) && bus->dev) {
-			core->dma_dev = bus->dev;
-		} else {
-			core->dev.dma_mask = &core->dev.coherent_dma_mask;
-			core->dma_dev = &core->dev;
-		}
+		core->dma_dev = bus->dev;
 		break;
 	case BCMN_HOSTTYPE_SDIO:
 		break;
@@ -232,41 +172,55 @@ void bcmn_init_bus(struct bcmn_bus *bus)
 	bcmn_detect_chip(bus);
 }
 
-static void bcmn_register_core(struct bcmn_bus *bus, struct bcmn_device *core)
+static bool bcmn_core_match(const struct bcmn_driver *drv,
+			    const struct bcmn_device *core)
 {
-	int err;
+	const struct bcmn_device_id *cid = &core->id;
+	const struct bcmn_device_id *did;
 
-	err = device_add(&core->dev);
-	if (err) {
-		bcmn_err(bus, "Could not register dev for core 0x%03X\n",
-			 core->id.id);
-		return;
+	for (did = drv->id_table; did->manuf || did->id || did->rev; did++) {
+		if ((did->manuf == cid->manuf || did->manuf == BCMN_ANY_MANUF) &&
+		    (did->id == cid->id || did->id == BCMN_ANY_ID) &&
+		    (did->rev == cid->rev || did->rev == BCMN_ANY_REV) &&
+		    (did->class == cid->class || did->class == BCMN_ANY_CLASS))
+			return true;
 	}
-	core->dev_registered = true;
+	return false;
 }
 
-static void bcmn_register_devices(struct bcmn_bus *bus)
+/*
+ * Each core the driver takes becomes a device under the host's, the parent
+ * of its wiphy, and is probed here.
+ */
+static void bcmn_probe_cores(struct bcmn_bus *bus)
 {
 	struct bcmn_device *core;
+	int err;
+
+	if (!bcmn_drv)
+		return;
 
 	list_for_each_entry(core, &bus->cores, list) {
-		struct device_node *np;
+		struct device_node *np = core->dev.of_node;
 
-		/* We support that core ourselves */
-		switch (core->id.id) {
-		case BCMN_CORE_4706_CHIPCOMMON:
-		case BCMN_CORE_CHIPCOMMON:
-		case BCMN_CORE_PCI:
-		case BCMN_CORE_PCIE:
-		case BCMN_CORE_PCIE2:
+		if (!bcmn_core_match(bcmn_drv, core) ||
+		    (np && !of_device_is_available(np)))
+			continue;
+
+		err = device_add(&core->dev);
+		if (err) {
+			bcmn_err(bus, "Could not register dev for core 0x%03X\n",
+				 core->id.id);
 			continue;
 		}
 
-		np = core->dev.of_node;
-		if (np && !of_device_is_available(np))
+		err = bcmn_drv->probe(core);
+		if (err) {
+			dev_err(&core->dev, "probe failed: %d\n", err);
+			device_del(&core->dev);
 			continue;
-
-		bcmn_register_core(bus, core);
+		}
+		core->probed = true;
 	}
 }
 
@@ -275,9 +229,11 @@ void bcmn_unregister_cores(struct bcmn_bus *bus)
 	struct bcmn_device *core, *tmp;
 
 	list_for_each_entry_safe(core, tmp, &bus->cores, list) {
-		if (!core->dev_registered)
+		if (!core->probed)
 			continue;
 		list_del(&core->list);
+		if (bcmn_drv->remove)
+			bcmn_drv->remove(core);
 		device_unregister(&core->dev);
 	}
 
@@ -352,8 +308,7 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 		bcmn_core_pcie2_init(&bus->drv_pcie2);
 	}
 
-	/* Register found cores */
-	bcmn_register_devices(bus);
+	bcmn_probe_cores(bus);
 
 	bcmn_info(bus, "Bus registered\n");
 
@@ -370,12 +325,8 @@ int bcmn_bus_suspend(struct bcmn_bus *bus)
 	struct bcmn_device *core;
 
 	list_for_each_entry(core, &bus->cores, list) {
-		struct device_driver *drv = core->dev.driver;
-		if (drv) {
-			struct bcmn_driver *adrv = container_of(drv, struct bcmn_driver, drv);
-			if (adrv->suspend)
-				adrv->suspend(core);
-		}
+		if (core->probed && bcmn_drv->suspend)
+			bcmn_drv->suspend(core);
 	}
 	return 0;
 }
@@ -391,117 +342,30 @@ int bcmn_bus_resume(struct bcmn_bus *bus)
 	}
 
 	list_for_each_entry(core, &bus->cores, list) {
-		struct device_driver *drv = core->dev.driver;
-		if (drv) {
-			struct bcmn_driver *adrv = container_of(drv, struct bcmn_driver, drv);
-			if (adrv->resume)
-				adrv->resume(core);
-		}
+		if (core->probed && bcmn_drv->resume)
+			bcmn_drv->resume(core);
 	}
 
 	return 0;
 }
 
+/* Before bcmn_modinit(): the hosts probe the driver's cores as they come */
 int __bcmn_driver_register(struct bcmn_driver *drv, struct module *owner)
 {
-	drv->drv.name = drv->name;
-	drv->drv.bus = &bcmn_bus_type;
-	drv->drv.owner = owner;
-
-	return driver_register(&drv->drv);
-}
-
-void bcmn_driver_unregister(struct bcmn_driver *drv)
-{
-	driver_unregister(&drv->drv);
-}
-
-static int bcmn_bus_match(struct device *dev, const struct device_driver *drv)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	const struct bcmn_driver *adrv = container_of_const(drv, struct bcmn_driver, drv);
-	const struct bcmn_device_id *cid = &core->id;
-	const struct bcmn_device_id *did;
-
-	for (did = adrv->id_table; did->manuf || did->id || did->rev; did++) {
-	    if ((did->manuf == cid->manuf || did->manuf == BCMN_ANY_MANUF) &&
-		(did->id == cid->id || did->id == BCMN_ANY_ID) &&
-		(did->rev == cid->rev || did->rev == BCMN_ANY_REV) &&
-		(did->class == cid->class || did->class == BCMN_ANY_CLASS))
-			return 1;
-	}
+	bcmn_drv = drv;
 	return 0;
 }
 
-static int bcmn_device_probe(struct device *dev)
+/* After bcmn_modexit(), which has removed the cores */
+void bcmn_driver_unregister(struct bcmn_driver *drv)
 {
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	struct bcmn_driver *adrv = container_of(dev->driver, struct bcmn_driver,
-					       drv);
-	int err = 0;
-
-	get_device(dev);
-	if (adrv->probe)
-		err = adrv->probe(core);
-	if (err)
-		put_device(dev);
-
-	return err;
+	bcmn_drv = NULL;
 }
-
-static void bcmn_device_remove(struct device *dev)
-{
-	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	struct bcmn_driver *adrv = container_of(dev->driver, struct bcmn_driver,
-					       drv);
-
-	if (adrv->remove)
-		adrv->remove(core);
-	put_device(dev);
-}
-
-static int bcmn_device_uevent(const struct device *dev, struct kobj_uevent_env *env)
-{
-	const struct bcmn_device *core = container_of_const(dev, struct bcmn_device, dev);
-
-	return add_uevent_var(env,
-			      "MODALIAS=bcmn:m%04Xid%04Xrev%02Xcl%02X",
-			      core->id.manuf, core->id.id,
-			      core->id.rev, core->id.class);
-}
-
-static unsigned int bcmn_bus_registered;
-
-/*
- * If built-in, bus has to be registered early, before any driver calls
- * bcmn_driver_register.
- * Otherwise registering driver would trigger BUG in driver_register.
- */
-static int __init bcmn_init_bus_register(void)
-{
-	int err;
-
-	if (bcmn_bus_registered)
-		return 0;
-
-	err = bus_register(&bcmn_bus_type);
-	if (!err)
-		bcmn_bus_registered = 1;
-
-	return err;
-}
-#ifndef MODULE
-fs_initcall(bcmn_init_bus_register);
-#endif
 
 /* Main initialization has to be done with SPI/mtd/NAND/SPROM available */
 int __init bcmn_modinit(void)
 {
 	int err;
-
-	err = bcmn_init_bus_register();
-	if (err)
-		return err;
 
 	err = bcmn_host_soc_bcm6362_register_driver();
 	if (err) {
@@ -525,6 +389,4 @@ void bcmn_modexit(void)
 	bcmn_host_pci_exit();
 #endif
 	bcmn_host_soc_bcm6362_unregister_driver();
-
-	bus_unregister(&bcmn_bus_type);
 }
