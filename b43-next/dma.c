@@ -2145,6 +2145,8 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 		}
 	}
 	ring->ampdu_pending++;
+	ether_addr_copy(ring->ampdu_ra,
+			((struct ieee80211_hdr *)skbs[0]->data)->addr1);
 	if (dev->phy.type == B43_PHYTYPE_HT)
 		b43_ampdu_kick_arm(dev);
 	if (free_slots(ring) < TX_SLOTS_MAX) {

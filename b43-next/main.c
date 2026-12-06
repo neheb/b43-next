@@ -4643,14 +4643,51 @@ static void b43_ps_send_null(struct b43_wl *wl, bool pm)
  * on another FIFO. The cause is not known.
  *
  * So while an A-MPDU is out, check every B43_AMPDU_KICK_MS whether any
- * A-MPDU TX status came; if one is pending and none came, send the AP a
- * null frame on VO. Not while dozing (the null frame would wake the station
- * at the AP) and not as an AP, where no stall was seen.
+ * A-MPDU TX status came; if one is pending and none came, send a null frame
+ * on VO: to the AP, not while dozing (it would wake the station at the AP),
+ * or as an AP to the receiver of the stalled ring's last A-MPDU. Only that
+ * a frame goes out on another FIFO matters.
  */
 static bool b43_ampdu_kick_wanted(struct b43_wl *wl)
 {
-	return wl->vif && wl->vif->type == NL80211_IFTYPE_STATION &&
-	       wl->vif->cfg.assoc;
+	if (!wl->vif)
+		return false;
+	if (wl->vif->type == NL80211_IFTYPE_AP)
+		return true;
+	return wl->vif->type == NL80211_IFTYPE_STATION && wl->vif->cfg.assoc;
+}
+
+/* A null frame from an AP to its station @ra, on VO at the lowest rate. */
+static void b43_ap_send_null(struct b43_wl *wl, const u8 *ra)
+{
+	struct ieee80211_hw *hw = wl->hw;
+	struct ieee80211_hdr_3addr *hdr;
+	struct ieee80211_vif *vif;
+	struct ieee80211_sta *sta;
+	struct sk_buff *skb;
+
+	rcu_read_lock();
+	sta = ieee80211_find_sta_by_ifaddr(hw, ra, NULL);
+	vif = sta ? ((struct b43_sta *)sta->drv_priv)->vif : NULL;
+	if (!vif)
+		goto out;
+	skb = dev_alloc_skb(hw->extra_tx_headroom + sizeof(*hdr));
+	if (!skb)
+		goto out;
+	skb_reserve(skb, hw->extra_tx_headroom);
+	hdr = skb_put_zero(skb, sizeof(*hdr));
+	hdr->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
+					 IEEE80211_STYPE_NULLFUNC |
+					 IEEE80211_FCTL_FROMDS);
+	ether_addr_copy(hdr->addr1, ra);
+	ether_addr_copy(hdr->addr2, vif->addr);
+	ether_addr_copy(hdr->addr3, vif->addr);
+	skb_set_queue_mapping(skb, IEEE80211_AC_VO);
+	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_USE_MINRATE;
+	if (ieee80211_tx_prepare_skb(hw, vif, skb, b43_current_band(wl), NULL))
+		b43_op_tx(hw, NULL, skb);
+out:
+	rcu_read_unlock();
 }
 
 void b43_ampdu_kick_arm(struct b43_wldev *dev)
@@ -4670,7 +4707,8 @@ static void b43_ampdu_kick_work(struct work_struct *work)
 		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
 		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
 	};
-	bool pending = false, stuck = false;
+	struct b43_dmaring *stuck = NULL;
+	bool pending = false;
 	unsigned int i;
 
 	guard(mutex)(&wl->mutex);
@@ -4685,11 +4723,14 @@ static void b43_ampdu_kick_work(struct work_struct *work)
 		if (ring->ampdu_pending) {
 			pending = true;
 			if (ring->ampdu_done == ring->ampdu_done_seen)
-				stuck = true;
+				stuck = ring;
 		}
 		ring->ampdu_done_seen = ring->ampdu_done;
 	}
-	if (stuck && !dev->ps) {
+	if (stuck && wl->vif->type == NL80211_IFTYPE_AP) {
+		b43dbg(wl, "A-MPDU TX status overdue, a null frame on VO\n");
+		b43_ap_send_null(wl, stuck->ampdu_ra);
+	} else if (stuck && !dev->ps) {
 		b43dbg(wl, "A-MPDU TX status overdue, a null frame on VO\n");
 		b43_ps_send_null(wl, false);
 	}

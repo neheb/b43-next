@@ -344,6 +344,8 @@ struct b43_dmaring {
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;
 	u32 ampdu_done_seen;
+	/* The receiver of the last A-MPDU, for the stall check. */
+	u8 ampdu_ra[ETH_ALEN];
 	/* A-MPDU preload in bytes, the FIFO's underflow counter at its last
 	 * read and the underflows since the preload last grew. */
 	u16 ampdu_preload;
