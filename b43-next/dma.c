@@ -2412,6 +2412,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
+			b43_tx_charge_airtime(dev->wl, meta->skb, info,
+					      txstat != &mpdu || !mpdu.mpdu_index);
 			/*
 			 * An MPDU the block ack did not cover is not sent
 			 * again. Past the A-MPDU's last MPDU, have mac80211

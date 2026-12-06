@@ -1020,6 +1020,13 @@ struct b43_wldev {
 	u16 rx_ht_channel;
 	u8 rx_ht_plcp[6];
 	bool rx_ht_valid;
+	/*
+	 * The PPDU last charged RX airtime: its receive time and sender,
+	 * protected by wl->mutex.
+	 */
+	u8 rx_air_ta[ETH_ALEN];
+	u16 rx_air_mactime;
+	bool rx_air_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
 	bool ampdu_txstat_pending;
