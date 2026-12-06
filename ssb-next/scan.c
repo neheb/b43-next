@@ -20,10 +20,6 @@
 #include <linux/pci.h>
 #include <linux/io.h>
 
-#include <pcmcia/cistpl.h>
-#include <pcmcia/ds.h>
-
-
 const char *ssbn_core_name(u16 coreid)
 {
 	switch (coreid) {
@@ -161,8 +157,6 @@ static u8 chipid_to_nrcores(u16 chipid)
 static u32 scan_read32(struct ssbn_bus *bus, u8 current_coreidx,
 		       u16 offset)
 {
-	u32 lo, hi;
-
 	switch (bus->bustype) {
 	case SSBN_BUSTYPE_SSB:
 		offset += current_coreidx * SSBN_CORE_SIZE;
@@ -170,14 +164,7 @@ static u32 scan_read32(struct ssbn_bus *bus, u8 current_coreidx,
 	case SSBN_BUSTYPE_PCI:
 		break;
 	case SSBN_BUSTYPE_PCMCIA:
-		if (offset >= 0x800) {
-			ssbn_pcmcia_switch_segment(bus, 1);
-			offset -= 0x800;
-		} else
-			ssbn_pcmcia_switch_segment(bus, 0);
-		lo = readw(bus->mmio + offset);
-		hi = readw(bus->mmio + offset + 2);
-		return lo | (hi << 16);
+		break;
 	case SSBN_BUSTYPE_SDIO:
 		offset += current_coreidx * SSBN_CORE_SIZE;
 		return ssbn_sdio_scan_read32(bus, offset);
@@ -193,8 +180,9 @@ static int scan_switchcore(struct ssbn_bus *bus, u8 coreidx)
 	case SSBN_BUSTYPE_PCI:
 		return ssbn_pci_switch_coreidx(bus, coreidx);
 	case SSBN_BUSTYPE_PCMCIA:
-		return ssbn_pcmcia_switch_coreidx(bus, coreidx);
+		break;
 	case SSBN_BUSTYPE_SDIO:
+
 		return ssbn_sdio_scan_switch_coreidx(bus, coreidx);
 	}
 	return 0;
@@ -369,13 +357,6 @@ int ssbn_bus_scan(struct ssbn_bus *bus,
 			}
 			break;
 		case SSBN_DEV_EXTIF:
-#ifdef CONFIG_SSBN_DRIVER_EXTIF
-			if (bus->extif.dev) {
-				pr_warn("WARNING: Multiple EXTIFs found\n");
-				break;
-			}
-			bus->extif.dev = dev;
-#endif /* CONFIG_SSBN_DRIVER_EXTIF */
 			break;
 		case SSBN_DEV_CHIPCOMMON:
 			if (bus->chipco.dev) {
@@ -386,13 +367,6 @@ int ssbn_bus_scan(struct ssbn_bus *bus,
 			break;
 		case SSBN_DEV_MIPS:
 		case SSBN_DEV_MIPS_3302:
-#ifdef CONFIG_SSBN_DRIVER_MIPS
-			if (bus->mipscore.dev) {
-				pr_warn("WARNING: Multiple MIPS cores found\n");
-				break;
-			}
-			bus->mipscore.dev = dev;
-#endif /* CONFIG_SSBN_DRIVER_MIPS */
 			break;
 		case SSBN_DEV_PCI:
 		case SSBN_DEV_PCIE:

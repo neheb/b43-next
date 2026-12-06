@@ -15,8 +15,6 @@
 #include <ssb-next/ssbn_regs.h>
 #include <linux/bitfield.h>
 #include <linux/pci.h>
-#include <linux/bcm47xx_wdt.h>
-
 
 /* Clock sources */
 enum ssbn_clksrc {
@@ -27,7 +25,6 @@ enum ssbn_clksrc {
 	/* Low power oscillator */
 	SSBN_CHIPCO_CLKSRC_LOPWROS,
 };
-
 
 static inline u32 chipco_write32_masked(struct ssbn_chipcommon *cc, u16 offset,
 					u32 mask, u32 value)
@@ -282,69 +279,6 @@ static void calc_fast_powerup_delay(struct ssbn_chipcommon *cc)
 	cc->fast_pwrup_delay = tmp;
 }
 
-static u32 ssbn_chipco_alp_clock(struct ssbn_chipcommon *cc)
-{
-	if (cc->capabilities & SSBN_CHIPCO_CAP_PMU)
-		return ssbn_pmu_get_alp_clock(cc);
-
-	return 20000000;
-}
-
-static u32 ssbn_chipco_watchdog_get_max_timer(struct ssbn_chipcommon *cc)
-{
-	u32 nb;
-
-	if (cc->capabilities & SSBN_CHIPCO_CAP_PMU) {
-		if (cc->dev->id.revision < 26)
-			nb = 16;
-		else
-			nb = (cc->dev->id.revision >= 37) ? 32 : 24;
-	} else {
-		nb = 28;
-	}
-	if (nb == 32)
-		return 0xffffffff;
-	else
-		return (1 << nb) - 1;
-}
-
-u32 ssbn_chipco_watchdog_timer_set_wdt(struct bcm47xx_wdt *wdt, u32 ticks)
-{
-	struct ssbn_chipcommon *cc = bcm47xx_wdt_get_drvdata(wdt);
-
-	if (cc->dev->bus->bustype != SSBN_BUSTYPE_SSB)
-		return 0;
-
-	return ssbn_chipco_watchdog_timer_set(cc, ticks);
-}
-
-u32 ssbn_chipco_watchdog_timer_set_ms(struct bcm47xx_wdt *wdt, u32 ms)
-{
-	struct ssbn_chipcommon *cc = bcm47xx_wdt_get_drvdata(wdt);
-	u32 ticks;
-
-	if (cc->dev->bus->bustype != SSBN_BUSTYPE_SSB)
-		return 0;
-
-	ticks = ssbn_chipco_watchdog_timer_set(cc, cc->ticks_per_ms * ms);
-	return ticks / cc->ticks_per_ms;
-}
-
-static int ssbn_chipco_watchdog_ticks_per_ms(struct ssbn_chipcommon *cc)
-{
-	struct ssbn_bus *bus = cc->dev->bus;
-
-	if (cc->capabilities & SSBN_CHIPCO_CAP_PMU) {
-			/* based on 32KHz ILP clock */
-			return 32;
-	} else {
-		if (cc->dev->id.revision < 18)
-			return ssbn_clockspeed(bus) / 1000;
-		else
-			return ssbn_chipco_alp_clock(cc) / 1000;
-	}
-}
-
 void ssbn_chipcommon_init(struct ssbn_chipcommon *cc)
 {
 	if (!cc->dev)
@@ -365,11 +299,6 @@ void ssbn_chipcommon_init(struct ssbn_chipcommon *cc)
 	chipco_powercontrol_init(cc);
 	ssbn_chipco_set_clockmode(cc, SSBN_CLKMODE_FAST);
 	calc_fast_powerup_delay(cc);
-
-	if (cc->dev->bus->bustype == SSBN_BUSTYPE_SSB) {
-		cc->ticks_per_ms = ssbn_chipco_watchdog_ticks_per_ms(cc);
-		cc->max_timer_ms = ssbn_chipco_watchdog_get_max_timer(cc) / cc->ticks_per_ms;
-	}
 }
 
 void ssbn_chipco_suspend(struct ssbn_chipcommon *cc)
@@ -385,29 +314,6 @@ void ssbn_chipco_resume(struct ssbn_chipcommon *cc)
 		return;
 	chipco_powercontrol_init(cc);
 	ssbn_chipco_set_clockmode(cc, SSBN_CLKMODE_FAST);
-}
-
-/* Get the processor clock */
-void ssbn_chipco_get_clockcpu(struct ssbn_chipcommon *cc,
-                             u32 *plltype, u32 *n, u32 *m)
-{
-	*n = chipco_read32(cc, SSBN_CHIPCO_CLOCK_N);
-	*plltype = (cc->capabilities & SSBN_CHIPCO_CAP_PLLT);
-	switch (*plltype) {
-	case SSBN_PLLTYPE_2:
-	case SSBN_PLLTYPE_4:
-	case SSBN_PLLTYPE_6:
-	case SSBN_PLLTYPE_7:
-		*m = chipco_read32(cc, SSBN_CHIPCO_CLOCK_MIPS);
-		break;
-	case SSBN_PLLTYPE_3:
-		/* 5350 uses m2 to control mips */
-		*m = chipco_read32(cc, SSBN_CHIPCO_CLOCK_M2);
-		break;
-	default:
-		*m = chipco_read32(cc, SSBN_CHIPCO_CLOCK_SB);
-		break;
-	}
 }
 
 /* Get the bus clock */
@@ -431,224 +337,9 @@ void ssbn_chipco_get_clockcontrol(struct ssbn_chipcommon *cc,
 	}
 }
 
-void ssbn_chipco_timing_init(struct ssbn_chipcommon *cc,
-			    unsigned long ns)
-{
-	struct ssbn_device *dev = cc->dev;
-	struct ssbn_bus *bus = dev->bus;
-	u32 tmp;
-
-	/* set register for external IO to control LED. */
-	chipco_write32(cc, SSBN_CHIPCO_PROG_CFG, 0x11);
-	tmp = FIELD_PREP(SSBN_PROG_WCNT_3, DIV_ROUND_UP(10, ns));
-	tmp |= FIELD_PREP(SSBN_PROG_WCNT_1, DIV_ROUND_UP(40, ns));
-	tmp |= DIV_ROUND_UP(240, ns);				/* Waitcount-0 = 240ns */
-	chipco_write32(cc, SSBN_CHIPCO_PROG_WAITCNT, tmp);	/* 0x01020a0c for a 100Mhz clock */
-
-	/* Set timing for the flash */
-	tmp = FIELD_PREP(SSBN_FLASH_WCNT_3, DIV_ROUND_UP(10, ns));
-	tmp |= FIELD_PREP(SSBN_FLASH_WCNT_1, DIV_ROUND_UP(10, ns));
-	tmp |= DIV_ROUND_UP(120, ns);				/* Waitcount-0 = 120nS */
-	if ((bus->chip_id == 0x5365) ||
-	    (dev->id.revision < 9))
-		chipco_write32(cc, SSBN_CHIPCO_FLASH_WAITCNT, tmp);
-	if ((bus->chip_id == 0x5365) ||
-	    (dev->id.revision < 9) ||
-	    ((bus->chip_id == 0x5350) && (bus->chip_rev == 0)))
-		chipco_write32(cc, SSBN_CHIPCO_PCMCIA_MEMWAIT, tmp);
-
-	if (bus->chip_id == 0x5350) {
-		/* Enable EXTIF */
-		tmp = FIELD_PREP(SSBN_PROG_WCNT_3, DIV_ROUND_UP(10, ns));
-		tmp |= FIELD_PREP(SSBN_PROG_WCNT_2, DIV_ROUND_UP(20, ns));
-		tmp |= FIELD_PREP(SSBN_PROG_WCNT_1, DIV_ROUND_UP(100, ns));
-		tmp |= DIV_ROUND_UP(120, ns);			  /* Waitcount-0 = 120ns */
-		chipco_write32(cc, SSBN_CHIPCO_PROG_WAITCNT, tmp); /* 0x01020a0c for a 100Mhz clock */
-	}
-}
-
-/* Set chip watchdog reset timer to fire in 'ticks' backplane cycles */
-u32 ssbn_chipco_watchdog_timer_set(struct ssbn_chipcommon *cc, u32 ticks)
-{
-	u32 maxt;
-	enum ssbn_clkmode clkmode;
-
-	maxt = ssbn_chipco_watchdog_get_max_timer(cc);
-	if (cc->capabilities & SSBN_CHIPCO_CAP_PMU) {
-		if (ticks == 1)
-			ticks = 2;
-		else if (ticks > maxt)
-			ticks = maxt;
-		chipco_write32(cc, SSBN_CHIPCO_PMU_WATCHDOG, ticks);
-	} else {
-		clkmode = ticks ? SSBN_CLKMODE_FAST : SSBN_CLKMODE_DYNAMIC;
-		ssbn_chipco_set_clockmode(cc, clkmode);
-		if (ticks > maxt)
-			ticks = maxt;
-		/* instant NMI */
-		chipco_write32(cc, SSBN_CHIPCO_WATCHDOG, ticks);
-	}
-	return ticks;
-}
-
-void ssbn_chipco_irq_mask(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	chipco_write32_masked(cc, SSBN_CHIPCO_IRQMASK, mask, value);
-}
-
-u32 ssbn_chipco_irq_status(struct ssbn_chipcommon *cc, u32 mask)
-{
-	return chipco_read32(cc, SSBN_CHIPCO_IRQSTAT) & mask;
-}
-
-u32 ssbn_chipco_gpio_in(struct ssbn_chipcommon *cc, u32 mask)
-{
-	return chipco_read32(cc, SSBN_CHIPCO_GPIOIN) & mask;
-}
-
-u32 ssbn_chipco_gpio_out(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOOUT, mask, value);
-}
-
-u32 ssbn_chipco_gpio_outen(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOOUTEN, mask, value);
-}
-
 u32 ssbn_chipco_gpio_control(struct ssbn_chipcommon *cc, u32 mask, u32 value)
 {
 	guard(spinlock_irqsave)(&cc->gpio_lock);
 	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOCTL, mask, value);
 }
 
-u32 ssbn_chipco_gpio_intmask(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOIRQ, mask, value);
-}
-
-u32 ssbn_chipco_gpio_polarity(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOPOL, mask, value);
-}
-
-u32 ssbn_chipco_gpio_pullup(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	if (cc->dev->id.revision < 20)
-		return 0xffffffff;
-
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOPULLUP, mask, value);
-}
-
-u32 ssbn_chipco_gpio_pulldown(struct ssbn_chipcommon *cc, u32 mask, u32 value)
-{
-	if (cc->dev->id.revision < 20)
-		return 0xffffffff;
-
-	guard(spinlock_irqsave)(&cc->gpio_lock);
-	return chipco_write32_masked(cc, SSBN_CHIPCO_GPIOPULLDOWN, mask, value);
-}
-
-#ifdef CONFIG_SSBN_SERIAL
-int ssbn_chipco_serial_init(struct ssbn_chipcommon *cc,
-			   struct ssbn_serial_port *ports)
-{
-	struct ssbn_bus *bus = cc->dev->bus;
-	int nr_ports = 0;
-	u32 plltype;
-	unsigned int irq;
-	u32 baud_base, div;
-	u32 i, n;
-	unsigned int ccrev = cc->dev->id.revision;
-
-	plltype = (cc->capabilities & SSBN_CHIPCO_CAP_PLLT);
-	irq = ssbn_mips_irq(cc->dev);
-
-	if (plltype == SSBN_PLLTYPE_1) {
-		/* PLL clock */
-		baud_base = ssbn_calc_clock_rate(plltype,
-						chipco_read32(cc, SSBN_CHIPCO_CLOCK_N),
-						chipco_read32(cc, SSBN_CHIPCO_CLOCK_M2));
-		div = 1;
-	} else {
-		if (ccrev == 20) {
-			/* BCM5354 uses constant 25MHz clock */
-			baud_base = 25000000;
-			div = 48;
-			/* Set the override bit so we don't divide it */
-			chipco_write32(cc, SSBN_CHIPCO_CORECTL,
-				       chipco_read32(cc, SSBN_CHIPCO_CORECTL)
-				       | SSBN_CHIPCO_CORECTL_UARTCLK0);
-		} else if ((ccrev >= 11) && (ccrev != 15)) {
-			baud_base = ssbn_chipco_alp_clock(cc);
-			div = 1;
-			if (ccrev >= 21) {
-				/* Turn off UART clock before switching clocksource. */
-				chipco_write32(cc, SSBN_CHIPCO_CORECTL,
-					       chipco_read32(cc, SSBN_CHIPCO_CORECTL)
-					       & ~SSBN_CHIPCO_CORECTL_UARTCLKEN);
-			}
-			/* Set the override bit so we don't divide it */
-			chipco_write32(cc, SSBN_CHIPCO_CORECTL,
-				       chipco_read32(cc, SSBN_CHIPCO_CORECTL)
-				       | SSBN_CHIPCO_CORECTL_UARTCLK0);
-			if (ccrev >= 21) {
-				/* Re-enable the UART clock. */
-				chipco_write32(cc, SSBN_CHIPCO_CORECTL,
-					       chipco_read32(cc, SSBN_CHIPCO_CORECTL)
-					       | SSBN_CHIPCO_CORECTL_UARTCLKEN);
-			}
-		} else if (ccrev >= 3) {
-			/* Internal backplane clock */
-			baud_base = ssbn_clockspeed(bus);
-			div = chipco_read32(cc, SSBN_CHIPCO_CLKDIV)
-			      & SSBN_CHIPCO_CLKDIV_UART;
-		} else {
-			/* Fixed internal backplane clock */
-			baud_base = 88000000;
-			div = 48;
-		}
-
-		/* Clock source depends on strapping if UartClkOverride is unset */
-		if ((ccrev > 0) &&
-		    !(chipco_read32(cc, SSBN_CHIPCO_CORECTL) & SSBN_CHIPCO_CORECTL_UARTCLK0)) {
-			if ((cc->capabilities & SSBN_CHIPCO_CAP_UARTCLK) ==
-			    SSBN_CHIPCO_CAP_UARTCLK_INT) {
-				/* Internal divided backplane clock */
-				baud_base /= div;
-			} else {
-				/* Assume external clock of 1.8432 MHz */
-				baud_base = 1843200;
-			}
-		}
-	}
-
-	/* Determine the registers of the UARTs */
-	n = (cc->capabilities & SSBN_CHIPCO_CAP_NRUART);
-	for (i = 0; i < n; i++) {
-		void __iomem *cc_mmio;
-		void __iomem *uart_regs;
-
-		cc_mmio = cc->dev->bus->mmio + (cc->dev->core_index * SSBN_CORE_SIZE);
-		uart_regs = cc_mmio + SSBN_CHIPCO_UART0_DATA;
-		/* Offset changed at after rev 0 */
-		if (ccrev == 0)
-			uart_regs += (i * 8);
-		else
-			uart_regs += (i * 256);
-
-		nr_ports++;
-		ports[i].regs = uart_regs;
-		ports[i].irq = irq;
-		ports[i].baud_base = baud_base;
-		ports[i].reg_shift = 0;
-	}
-
-	return nr_ports;
-}
-#endif /* CONFIG_SSBN_SERIAL */

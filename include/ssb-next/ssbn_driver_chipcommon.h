@@ -248,8 +248,6 @@
 #define SSBN_CHIPCO_PLLCTL_ADDR			0x0660
 #define SSBN_CHIPCO_PLLCTL_DATA			0x0664
 
-
-
 /** PMU PLL registers */
 
 /* PMU rev 0 PLL registers */
@@ -374,8 +372,6 @@
 #define SSBN_PMURES_5354_RF_PLL_FILTBYP		18
 #define SSBN_PMURES_5354_BB_PLL_PU		19
 
-
-
 /** Chip specific Chip-Status register contents. */
 #define SSBN_CHIPCO_CHST_4322_SPROM_EXISTS	0x00000040 /* SPROM present */
 #define SSBN_CHIPCO_CHST_4325_SPROM_OTP_SEL	0x00000003
@@ -402,8 +398,6 @@
 		SSBN_CHIPCO_CHST_4325_DEFCIS_SEL) && \
 	 ((status & SSBN_CHIPCO_CHST_4325_SPROM_OTP_SEL) != \
 		SSBN_CHIPCO_CHST_4325_OTP_SEL))
-
-
 
 /** Clockcontrol masks and values **/
 
@@ -457,7 +451,6 @@
 #define	SSBN_CHIPCO_CLK_5350_N		0x0311
 #define	SSBN_CHIPCO_CLK_5350_M		0x04020009
 
-
 /** Bits in the config registers **/
 
 #define	SSBN_CHIPCO_CFG_EN		0x0001		/* Enable */
@@ -470,7 +463,6 @@
 #define	SSBN_CHIPCO_CFG_CLKDIV		0x0060		/* Sync: Clock divisor */
 #define	SSBN_CHIPCO_CFG_CLKEN		0x0080		/* Sync: Clock enable */
 #define	SSBN_CHIPCO_CFG_BSTRO		0x0100		/* Sync: Size/Bytestrobe */
-
 
 /** Flash-specific control/status values */
 
@@ -524,7 +516,6 @@
 #define SSBN_CHIPCO_FLASHSTA_AT_ID	0x38
 #define SSBN_CHIPCO_FLASHSTA_AT_ID_SHIFT	3
 
-
 /** OTP **/
 
 /* OTP regions */
@@ -552,7 +543,6 @@
 #define	SSBN_CHIPCO_OTP_SIGNATURE	0x578A
 #define	SSBN_CHIPCO_OTP_MAGIC		0x4E56
 
-
 struct ssbn_device;
 struct ssbn_serial_port;
 
@@ -572,8 +562,6 @@ struct ssbn_chipcommon {
 	u16 fast_pwrup_delay;
 	spinlock_t gpio_lock;
 	struct ssbn_chipcommon_pmu pmu;
-	u32 ticks_per_ms;
-	u32 max_timer_ms;
 };
 
 static inline bool ssbn_chipco_available(struct ssbn_chipcommon *cc)
@@ -597,12 +585,8 @@ extern void ssbn_chipcommon_init(struct ssbn_chipcommon *cc);
 extern void ssbn_chipco_suspend(struct ssbn_chipcommon *cc);
 extern void ssbn_chipco_resume(struct ssbn_chipcommon *cc);
 
-extern void ssbn_chipco_get_clockcpu(struct ssbn_chipcommon *cc,
-                                    u32 *plltype, u32 *n, u32 *m);
 extern void ssbn_chipco_get_clockcontrol(struct ssbn_chipcommon *cc,
 					u32 *plltype, u32 *n, u32 *m);
-extern void ssbn_chipco_timing_init(struct ssbn_chipcommon *cc,
-				   unsigned long ns_per_cycle);
 
 enum ssbn_clkmode {
 	SSBN_CLKMODE_SLOW,
@@ -613,26 +597,7 @@ enum ssbn_clkmode {
 extern void ssbn_chipco_set_clockmode(struct ssbn_chipcommon *cc,
 				     enum ssbn_clkmode mode);
 
-extern u32 ssbn_chipco_watchdog_timer_set(struct ssbn_chipcommon *cc, u32 ticks);
-
-void ssbn_chipco_irq_mask(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-
-u32 ssbn_chipco_irq_status(struct ssbn_chipcommon *cc, u32 mask);
-
-/* Chipcommon GPIO pin access. */
-u32 ssbn_chipco_gpio_in(struct ssbn_chipcommon *cc, u32 mask);
-u32 ssbn_chipco_gpio_out(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-u32 ssbn_chipco_gpio_outen(struct ssbn_chipcommon *cc, u32 mask, u32 value);
 u32 ssbn_chipco_gpio_control(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-u32 ssbn_chipco_gpio_intmask(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-u32 ssbn_chipco_gpio_polarity(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-u32 ssbn_chipco_gpio_pullup(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-u32 ssbn_chipco_gpio_pulldown(struct ssbn_chipcommon *cc, u32 mask, u32 value);
-
-#ifdef CONFIG_SSBN_SERIAL
-extern int ssbn_chipco_serial_init(struct ssbn_chipcommon *cc,
-				  struct ssbn_serial_port *ports);
-#endif /* CONFIG_SSBN_SERIAL */
 
 /* PMU support */
 extern void ssbn_pmu_init(struct ssbn_chipcommon *cc);

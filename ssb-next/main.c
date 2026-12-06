@@ -18,17 +18,11 @@
 #include <linux/platform_device.h>
 #include <ssb-next/ssbn.h>
 #include <ssb-next/ssbn_regs.h>
-#include <ssb-next/ssbn_driver_gige.h>
+
 #include <linux/dma-mapping.h>
 #include <linux/pci.h>
 #include <linux/mmc/sdio_func.h>
 #include <linux/slab.h>
-
-#include <pcmcia/cistpl.h>
-#include <pcmcia/ds.h>
-
-
-
 
 /* Temporary list of yet-to-be-attached buses */
 static LIST_HEAD(attach_queue);
@@ -53,7 +47,6 @@ static bool ssbn_is_early_boot = 1;
 static void ssbn_buses_lock(void);
 static void ssbn_buses_unlock(void);
 
-
 #ifdef CONFIG_SSBN_PCIHOST
 struct ssbn_bus *ssbn_pci_dev_to_bus(struct pci_dev *pdev)
 {
@@ -72,44 +65,6 @@ found:
 	return bus;
 }
 #endif /* CONFIG_SSBN_PCIHOST */
-
-#ifdef CONFIG_SSBN_PCMCIAHOST
-struct ssbn_bus *ssbn_pcmcia_dev_to_bus(struct pcmcia_device *pdev)
-{
-	struct ssbn_bus *bus;
-
-	ssbn_buses_lock();
-	list_for_each_entry(bus, &buses, list) {
-		if (bus->bustype == SSBN_BUSTYPE_PCMCIA &&
-		    bus->host_pcmcia == pdev)
-			goto found;
-	}
-	bus = NULL;
-found:
-	ssbn_buses_unlock();
-
-	return bus;
-}
-#endif /* CONFIG_SSBN_PCMCIAHOST */
-
-int ssbn_for_each_bus_call(unsigned long data,
-			  int (*func)(struct ssbn_bus *bus, unsigned long data))
-{
-	struct ssbn_bus *bus;
-	int res;
-
-	ssbn_buses_lock();
-	list_for_each_entry(bus, &buses, list) {
-		res = func(bus, data);
-		if (res >= 0) {
-			ssbn_buses_unlock();
-			return res;
-		}
-	}
-	ssbn_buses_unlock();
-
-	return -ENODEV;
-}
 
 static struct ssbn_device *ssbn_device_get(struct ssbn_device *dev)
 {
@@ -173,11 +128,6 @@ int ssbn_bus_resume(struct ssbn_bus *bus)
 	err = ssbn_bus_powerup(bus, 0);
 	if (err)
 		return err;
-	err = ssbn_pcmcia_hardware_setup(bus);
-	if (err) {
-		ssbn_bus_may_powerdown(bus);
-		return err;
-	}
 	ssbn_chipco_resume(&bus->chipco);
 	ssbn_bus_may_powerdown(bus);
 
@@ -420,27 +370,15 @@ static void ssbn_devices_unregister(struct ssbn_bus *bus)
 		if (sdev->dev)
 			device_unregister(sdev->dev);
 	}
-
-#ifdef CONFIG_SSBN_EMBEDDED
-	if (bus->bustype == SSBN_BUSTYPE_SSB)
-		platform_device_unregister(bus->watchdog);
-#endif
 }
 
 void ssbn_bus_unregister(struct ssbn_bus *bus)
 {
-	int err;
-
-	err = ssbn_gpio_unregister(bus);
-	if (err)
-		pr_debug("Can not unregister GPIO driver: %i\n", err);
-
 	ssbn_buses_lock();
 	ssbn_devices_unregister(bus);
 	list_del(&bus->list);
 	ssbn_buses_unlock();
 
-	ssbn_pcmcia_exit(bus);
 	ssbn_iounmap(bus);
 }
 
@@ -498,10 +436,6 @@ static int ssbn_devices_register(struct ssbn_bus *bus)
 #endif
 			break;
 		case SSBN_BUSTYPE_PCMCIA:
-#ifdef CONFIG_SSBN_PCMCIAHOST
-			sdev->irq = bus->host_pcmcia->irq;
-			dev->parent = &bus->host_pcmcia->dev;
-#endif
 			break;
 		case SSBN_BUSTYPE_SDIO:
 #ifdef CONFIG_SSBN_SDIOHOST
@@ -527,22 +461,6 @@ static int ssbn_devices_register(struct ssbn_bus *bus)
 		}
 		dev_idx++;
 	}
-
-#ifdef CONFIG_SSBN_DRIVER_MIPS
-	if (bus->mipscore.pflash.present) {
-		err = platform_device_register(&ssbn_pflash_dev);
-		if (err)
-			pr_err("Error registering parallel flash\n");
-	}
-#endif
-
-#ifdef CONFIG_SSBN_SFLASH
-	if (bus->mipscore.sflash.present) {
-		err = platform_device_register(&ssbn_sflash_dev);
-		if (err)
-			pr_err("Error registering serial flash\n");
-	}
-#endif
 
 	return 0;
 error:
@@ -571,15 +489,6 @@ static int ssbn_attach_queued_buses(void)
 		if (err)
 			goto error;
 		ssbn_pcicore_init(&bus->pcicore);
-		if (bus->bustype == SSBN_BUSTYPE_SSB)
-			ssbn_watchdog_register(bus);
-
-		err = ssbn_gpio_init(bus);
-		if (err == -ENOTSUPP)
-			pr_debug("GPIO driver not activated\n");
-		else if (err)
-			pr_debug("Error registering GPIO driver: %i\n", err);
-
 		ssbn_bus_may_powerdown(bus);
 
 		err = ssbn_devices_register(bus);
@@ -620,9 +529,6 @@ ssbn_bus_register(struct ssbn_bus *bus,
 
 	spin_lock_init(&bus->bar_lock);
 	INIT_LIST_HEAD(&bus->list);
-#ifdef CONFIG_SSBN_EMBEDDED
-	spin_lock_init(&bus->gpio_lock);
-#endif
 
 	/* Powerup the bus */
 	err = ssbn_pci_xtal(bus, SSBN_GPIO_XTAL | SSBN_GPIO_PLL, 1);
@@ -643,22 +549,16 @@ ssbn_bus_register(struct ssbn_bus *bus,
 
 	/* Init PCI-host device (if any) */
 	ssbn_pci_init(bus);
-	/* Init PCMCIA-host device (if any) */
-	err = ssbn_pcmcia_init(bus);
-	if (err)
-		goto err_unmap;
 
 	/* Initialize basic system devices (if available) */
 	err = ssbn_bus_powerup(bus, 0);
 	if (err)
-		goto err_pcmcia_exit;
+		goto err_unmap;
 	ssbn_chipcommon_init(&bus->chipco);
-	ssbn_extif_init(&bus->extif);
-	ssbn_mipscore_init(&bus->mipscore);
 	err = ssbn_fetch_invariants(bus, get_invariants);
 	if (err) {
 		ssbn_bus_may_powerdown(bus);
-		goto err_pcmcia_exit;
+		goto err_unmap;
 	}
 	ssbn_bus_may_powerdown(bus);
 
@@ -680,8 +580,6 @@ out:
 
 err_dequeue:
 	list_del(&bus->list);
-err_pcmcia_exit:
-	ssbn_pcmcia_exit(bus);
 err_unmap:
 	ssbn_iounmap(bus);
 err_sdio_exit:
@@ -716,28 +614,6 @@ int ssbn_bus_pcibus_register(struct ssbn_bus *bus, struct pci_dev *host_pci)
 }
 #endif /* CONFIG_SSBN_PCIHOST */
 
-#ifdef CONFIG_SSBN_PCMCIAHOST
-int ssbn_bus_pcmciabus_register(struct ssbn_bus *bus,
-			       struct pcmcia_device *pcmcia_dev,
-			       unsigned long baseaddr)
-{
-	int err;
-
-	bus->bustype = SSBN_BUSTYPE_PCMCIA;
-	bus->host_pcmcia = pcmcia_dev;
-	bus->ops = &ssbn_pcmcia_ops;
-
-	err = ssbn_bus_register(bus, ssbn_pcmcia_get_invariants, baseaddr);
-	if (!err) {
-		dev_info(&pcmcia_dev->dev,
-			 "Sonics Silicon Backplane found on PCMCIA device %s\n",
-			 pcmcia_dev->devname);
-	}
-
-	return err;
-}
-#endif /* CONFIG_SSBN_PCMCIAHOST */
-
 #ifdef CONFIG_SSBN_SDIOHOST
 int ssbn_bus_sdiobus_register(struct ssbn_bus *bus, struct sdio_func *func,
 			     unsigned int quirks)
@@ -759,24 +635,6 @@ int ssbn_bus_sdiobus_register(struct ssbn_bus *bus, struct sdio_func *func,
 	return err;
 }
 #endif /* CONFIG_SSBN_PCMCIAHOST */
-
-#ifdef CONFIG_SSBN_HOST_SOC
-int ssbn_bus_host_soc_register(struct ssbn_bus *bus, unsigned long baseaddr)
-{
-	int err;
-
-	bus->bustype = SSBN_BUSTYPE_SSB;
-	bus->ops = &ssbn_host_soc_ops;
-
-	err = ssbn_bus_register(bus, ssbn_host_soc_get_invariants, baseaddr);
-	if (!err) {
-		pr_info("Sonics Silicon Backplane found at address 0x%08lX\n",
-			baseaddr);
-	}
-
-	return err;
-}
-#endif
 
 int __ssbn_driver_register(struct ssbn_driver *drv, struct module *owner)
 {
@@ -934,10 +792,7 @@ u32 ssbn_clockspeed(struct ssbn_bus *bus)
 	if (bus->chipco.capabilities & SSBN_CHIPCO_CAP_PMU)
 		return ssbn_pmu_get_controlclock(&bus->chipco);
 
-	if (ssbn_extif_available(&bus->extif))
-		ssbn_extif_get_clockcontrol(&bus->extif, &plltype,
-					   &clkctl_n, &clkctl_m);
-	else if (bus->chipco.dev)
+	if (bus->chipco.dev)
 		ssbn_chipco_get_clockcontrol(&bus->chipco, &plltype,
 					    &clkctl_n, &clkctl_m);
 	else
@@ -1208,53 +1063,6 @@ void ssbn_commit_settings(struct ssbn_bus *bus)
 	ssbn_broadcast_value(dev, 0xFD8, 0);
 }
 
-u32 ssbn_admatch_base(u32 adm)
-{
-	u32 base = 0;
-
-	switch (adm & SSBN_ADM_TYPE) {
-	case SSBN_ADM_TYPE0:
-		base = (adm & SSBN_ADM_BASE0);
-		break;
-	case SSBN_ADM_TYPE1:
-		WARN_ON(adm & SSBN_ADM_NEG); /* unsupported */
-		base = (adm & SSBN_ADM_BASE1);
-		break;
-	case SSBN_ADM_TYPE2:
-		WARN_ON(adm & SSBN_ADM_NEG); /* unsupported */
-		base = (adm & SSBN_ADM_BASE2);
-		break;
-	default:
-		WARN_ON(1);
-	}
-
-	return base;
-}
-
-u32 ssbn_admatch_size(u32 adm)
-{
-	u32 size = 0;
-
-	switch (adm & SSBN_ADM_TYPE) {
-	case SSBN_ADM_TYPE0:
-		size = FIELD_GET(SSBN_ADM_SZ0, adm);
-		break;
-	case SSBN_ADM_TYPE1:
-		WARN_ON(adm & SSBN_ADM_NEG); /* unsupported */
-		size = FIELD_GET(SSBN_ADM_SZ1, adm);
-		break;
-	case SSBN_ADM_TYPE2:
-		WARN_ON(adm & SSBN_ADM_NEG); /* unsupported */
-		size = FIELD_GET(SSBN_ADM_SZ2, adm);
-		break;
-	default:
-		WARN_ON(1);
-	}
-	size = (1 << (size + 1));
-
-	return size;
-}
-
 int __init ssbn_modinit(void)
 {
 	int err;
@@ -1281,25 +1089,14 @@ int __init ssbn_modinit(void)
 		pr_err("Broadcom 43xx PCI-SSB-bridge initialization failed\n");
 		/* don't fail SSB init because of this */
 	}
-	err = ssbn_host_pcmcia_init();
-	if (err) {
-		pr_err("PCMCIA host initialization failed\n");
-		/* don't fail SSB init because of this */
-	}
-	err = ssbn_gige_init();
-	if (err) {
-		pr_err("SSB Broadcom Gigabit Ethernet driver initialization failed\n");
-		/* don't fail SSB init because of this */
-		err = 0;
-	}
+	err = 0;
 out:
 	return err;
 }
 
 void ssbn_modexit(void)
 {
-	ssbn_gige_exit();
-	ssbn_host_pcmcia_exit();
 	b43_pci_ssb_bridge_exit();
+
 	bus_unregister(&ssbn_bustype);
 }

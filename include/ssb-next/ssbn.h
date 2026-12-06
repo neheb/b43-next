@@ -15,7 +15,6 @@
 
 #include <ssb-next/ssbn_regs.h>
 
-
 struct pcmcia_device;
 struct ssbn_bus;
 struct ssbn_driver;
@@ -307,7 +306,6 @@ struct ssbn_boardinfo {
 	u16 type;
 };
 
-
 struct ssbn_device;
 /* Lowlevel read/write operations on the device MMIO.
  * Internal, don't use that outside of ssb. */
@@ -325,7 +323,6 @@ struct ssbn_bus_ops {
 			    size_t count, u16 offset, u8 reg_width);
 #endif
 };
-
 
 /* Core-ID values. */
 #define SSBN_DEV_CHIPCOMMON	0x800
@@ -419,7 +416,6 @@ void * ssbn_get_devtypedata(struct ssbn_device *dev)
 	return dev->devtypedata;
 }
 
-
 struct ssbn_driver {
 	const char *name;
 	const struct ssbn_device_id *id_table;
@@ -443,9 +439,6 @@ extern void ssbn_driver_unregister(struct ssbn_driver *drv);
 /* The bus type and its hosts, set up by the init of the module they are in */
 int ssbn_modinit(void);
 void ssbn_modexit(void);
-
-
-
 
 enum ssbn_bustype {
 	SSBN_BUSTYPE_SSB,	/* This SSB bus is the system bus */
@@ -520,8 +513,7 @@ enum ssbn_bustype {
 #define SSBN_CHIPPACK_BCM4712L	0	/* Large 340pin 4712 */
 
 #include <ssb-next/ssbn_driver_chipcommon.h>
-#include <ssb-next/ssbn_driver_mips.h>
-#include <ssb-next/ssbn_driver_extif.h>
+
 #include <ssb-next/ssbn_driver_pci.h>
 
 struct ssbn_bus {
@@ -582,9 +574,8 @@ struct ssbn_bus {
 	/* The PCI-core device (if available). */
 	struct ssbn_pcicore pcicore;
 	/* The MIPS-core device (if available). */
-	struct ssbn_mipscore mipscore;
+
 	/* The EXTif-core device (if available). */
-	struct ssbn_extif extif;
 
 	/* The following structure elements are not available in early
 	 * SSB initialization. Though, they are available for regular
@@ -597,16 +588,6 @@ struct ssbn_bus {
 	struct ssbn_sprom sprom;
 	/* If the board has a cardbus slot, this is set to true. */
 	bool has_cardbus_slot;
-
-#ifdef CONFIG_SSBN_EMBEDDED
-	/* Lock for GPIO register access. */
-	spinlock_t gpio_lock;
-	struct platform_device *watchdog;
-#endif /* EMBEDDED */
-#ifdef CONFIG_SSBN_DRIVER_GPIO
-	struct gpio_chip gpio;
-	struct irq_domain *irq_domain;
-#endif /* DRIVER_GPIO */
 
 	/* Internal-only stuff follows. Do not touch. */
 	struct list_head list;
@@ -641,17 +622,11 @@ extern int ssbn_bus_host_soc_register(struct ssbn_bus *bus,
 extern int ssbn_bus_pcibus_register(struct ssbn_bus *bus,
 				   struct pci_dev *host_pci);
 #endif /* CONFIG_SSBN_PCIHOST */
-#ifdef CONFIG_SSBN_PCMCIAHOST
-extern int ssbn_bus_pcmciabus_register(struct ssbn_bus *bus,
-				      struct pcmcia_device *pcmcia_dev,
-				      unsigned long baseaddr);
-#endif /* CONFIG_SSBN_PCMCIAHOST */
 #ifdef CONFIG_SSBN_SDIOHOST
 extern int ssbn_bus_sdiobus_register(struct ssbn_bus *bus,
 				    struct sdio_func *sdio_func,
 				    unsigned int quirks);
 #endif /* CONFIG_SSBN_SDIOHOST */
-
 
 extern void ssbn_bus_unregister(struct ssbn_bus *bus);
 
@@ -676,7 +651,6 @@ int ssbn_device_is_enabled(struct ssbn_device *dev);
 void ssbn_device_enable(struct ssbn_device *dev, u32 core_specific_flags);
 /* Disable a device in hardware and pass SSBN_TMSLOW flags (if any). */
 void ssbn_device_disable(struct ssbn_device *dev, u32 core_specific_flags);
-
 
 /* Device MMIO register read/write functions. */
 static inline u8 ssbn_read8(struct ssbn_device *dev, u16 offset)
@@ -717,7 +691,6 @@ static inline void ssbn_block_write(struct ssbn_device *dev, const void *buffer,
 }
 #endif /* CONFIG_SSBN_BLOCKIO */
 
-
 /* The SSB DMA API. Use this API for any DMA operation on the device.
  * This API basically is a wrapper that calls the correct DMA API for
  * the host device type the SSB device is attached to. */
@@ -752,7 +725,6 @@ void ssbn_pcihost_set_power_state(struct ssbn_device *sdev, pci_power_t state)
 }
 #endif /* CONFIG_SSBN_PCIHOST */
 
-
 /* If a driver is shutdown or suspended, call this to signal
  * that the bus may be completely powered down. SSB will decide,
  * if it's really time to power down the bus, based on if there
@@ -765,16 +737,8 @@ extern int ssbn_bus_powerup(struct ssbn_bus *bus, bool dynamic_pctl);
 
 extern void ssbn_commit_settings(struct ssbn_bus *bus);
 
-/* Various helper functions */
-extern u32 ssbn_admatch_base(u32 adm);
-extern u32 ssbn_admatch_size(u32 adm);
-
 /* PCI device mapping and fixup routines.
  * Called from the architecture pcibios init code.
  * These are only available on SSBN_EMBEDDED configurations. */
-#ifdef CONFIG_SSBN_EMBEDDED
-int ssbn_pcibios_plat_dev_init(struct pci_dev *dev);
-int ssbn_pcibios_map_irq(const struct pci_dev *dev, u8 slot, u8 pin);
-#endif /* CONFIG_SSBN_EMBEDDED */
 
 #endif /* LINUX_SSBN_H_ */

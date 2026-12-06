@@ -608,49 +608,6 @@ void ssbn_pmu_set_ldo_paref(struct ssbn_chipcommon *cc, bool on)
 	chipco_read32(cc, SSBN_CHIPCO_PMU_MINRES_MSK); //SPEC FIXME found via mmiotrace - dummy read?
 }
 
-
-static u32 ssbn_pmu_get_alp_clock_clk0(struct ssbn_chipcommon *cc)
-{
-	u32 crystalfreq;
-	const struct pmu0_plltab_entry *e = NULL;
-
-	crystalfreq = FIELD_GET(SSBN_CHIPCO_PMU_CTL_XTALFREQ,
-				chipco_read32(cc, SSBN_CHIPCO_PMU_CTL));
-	e = pmu0_plltab_find_entry(crystalfreq);
-	if (WARN_ON(!e))
-		return SSBN_PMU0_DEFAULT_XTALFREQ * 1000;
-	return e->freq * 1000;
-}
-
-u32 ssbn_pmu_get_alp_clock(struct ssbn_chipcommon *cc)
-{
-	struct ssbn_bus *bus = cc->dev->bus;
-
-	switch (bus->chip_id) {
-	case 0x5354:
-		return ssbn_pmu_get_alp_clock_clk0(cc);
-	default:
-		dev_err(cc->dev->dev, "ERROR: PMU alp clock unknown for device %04X\n",
-			bus->chip_id);
-		return 0;
-	}
-}
-
-u32 ssbn_pmu_get_cpu_clock(struct ssbn_chipcommon *cc)
-{
-	struct ssbn_bus *bus = cc->dev->bus;
-
-	switch (bus->chip_id) {
-	case 0x5354:
-		/* 5354 chip uses a non programmable PLL of frequency 240MHz */
-		return 240000000;
-	default:
-		dev_err(cc->dev->dev, "ERROR: PMU cpu clock unknown for device %04X\n",
-			bus->chip_id);
-		return 0;
-	}
-}
-
 u32 ssbn_pmu_get_controlclock(struct ssbn_chipcommon *cc)
 {
 	struct ssbn_bus *bus = cc->dev->bus;
