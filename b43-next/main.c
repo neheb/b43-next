@@ -7234,6 +7234,27 @@ out:
 	cancel_delayed_work_sync(&wl->ps_work);
 }
 
+/*
+ * The limit b43_update_txpower() gave the PHY: mac80211's channel and user
+ * limit with the AP's power constraint. mac80211's own answer, with the
+ * chanctx emulation, is the channel limit alone.
+ */
+static int b43_op_get_txpower(struct ieee80211_hw *hw,
+			      struct ieee80211_vif *vif,
+			      unsigned int link_id, int *dbm)
+{
+	struct b43_wl *wl = hw_to_b43_wl(hw);
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
+	int power = dev ? READ_ONCE(dev->phy.desired_txpower) : 0;
+
+	if (power <= 0)
+		power = hw->conf.power_level;
+	if (power == INT_MIN)
+		return -EINVAL;
+	*dbm = power;
+	return 0;
+}
+
 static int b43_op_beacon_set_tim(struct ieee80211_hw *hw,
 				 struct ieee80211_sta *sta, bool set)
 {
@@ -7512,6 +7533,7 @@ static const struct ieee80211_ops b43_hw_ops = {
 	.ampdu_action		= b43_ampdu_action,
 	.set_antenna		= b43_op_set_antenna,
 	.get_antenna		= b43_op_get_antenna,
+	.get_txpower		= b43_op_get_txpower,
 	.rfkill_poll		= b43_rfkill_poll,
 };
 
