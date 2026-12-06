@@ -320,30 +320,14 @@ void bcmn_bus_unregister(struct bcmn_bus *bus)
 	bcmn_unregister_cores(bus);
 }
 
-int bcmn_bus_suspend(struct bcmn_bus *bus)
-{
-	struct bcmn_device *core;
-
-	list_for_each_entry(core, &bus->cores, list) {
-		if (core->probed && bcmn_drv->suspend)
-			bcmn_drv->suspend(core);
-	}
-	return 0;
-}
 
 int bcmn_bus_resume(struct bcmn_bus *bus)
 {
-	struct bcmn_device *core;
-
 	/* Init CC core */
+
 	if (bus->drv_cc.core) {
 		bus->drv_cc.setup_done = false;
 		bcmn_core_chipcommon_init(&bus->drv_cc);
-	}
-
-	list_for_each_entry(core, &bus->cores, list) {
-		if (core->probed && bcmn_drv->resume)
-			bcmn_drv->resume(core);
 	}
 
 	return 0;

@@ -238,8 +238,9 @@ static int bcmn_host_pci_suspend(struct device *dev)
 
 	bus->mapped_core = NULL;
 
-	return bcmn_bus_suspend(bus);
+	return 0;
 }
+
 
 static int bcmn_host_pci_resume(struct device *dev)
 {

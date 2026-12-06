@@ -316,10 +316,9 @@ struct bcmn_driver {
 
 	int (*probe)(struct bcmn_device *dev);
 	void (*remove)(struct bcmn_device *dev);
-	int (*suspend)(struct bcmn_device *dev);
-	int (*resume)(struct bcmn_device *dev);
 };
 extern
+
 int __bcmn_driver_register(struct bcmn_driver *drv, struct module *owner);
 #define bcmn_driver_register(drv) \
 	__bcmn_driver_register(drv, THIS_MODULE)
