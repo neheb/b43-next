@@ -4524,7 +4524,7 @@ b43_op_release_buffered_frames(struct ieee80211_hw *hw,
 	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 	u32 req = B43_PS_RELEASE_VALID;
 
-	if (!dev || !b43_ampdu_tx_host(dev))
+	if (!dev)
 		return;
 	req |= FIELD_PREP(B43_PS_RELEASE_TIDS, tids);
 	req |= FIELD_PREP(B43_PS_RELEASE_FRAMES, min(nframes, 255));
