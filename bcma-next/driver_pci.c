@@ -129,13 +129,6 @@ static void bcmn_pcie_mdio_write(struct bcmn_drv_pci *pc, u16 device,
 	pcicore_write32(pc, BCMN_CORE_PCI_MDIO_CONTROL, 0);
 }
 
-static u16 bcmn_pcie_mdio_writeread(struct bcmn_drv_pci *pc, u16 device,
-				    u8 address, u16 data)
-{
-	bcmn_pcie_mdio_write(pc, device, address, data);
-	return bcmn_pcie_mdio_read(pc, device, address);
-}
-
 /**************************************************
  * Early init.
  **************************************************/
@@ -166,13 +159,7 @@ void bcmn_core_pci_early_init(struct bcmn_drv_pci *pc)
 	if (pc->early_setup_done)
 		return;
 
-	pc->hostmode = bcmn_core_pci_is_in_hostmode(pc);
-	if (pc->hostmode)
-		goto out;
-
 	bcmn_core_pci_fixcfg(pc);
-
-out:
 	pc->early_setup_done = true;
 }
 
@@ -241,35 +228,7 @@ void bcmn_core_pci_init(struct bcmn_drv_pci *pc)
 
 	bcmn_core_pci_early_init(pc);
 
-	if (pc->hostmode)
-		bcmn_core_pci_hostmode_init(pc);
-	else
-		bcmn_core_pci_clientmode_init(pc);
-}
-
-void bcmn_core_pci_power_save(struct bcmn_bus *bus, bool up)
-{
-	struct bcmn_drv_pci *pc;
-	u16 data;
-
-	if (bus->hosttype != BCMN_HOSTTYPE_PCI)
-		return;
-
-	pc = &bus->drv_pci[0];
-
-	if (pc->core->id.rev >= 15 && pc->core->id.rev <= 20) {
-		data = up ? 0x74 : 0x7C;
-		bcmn_pcie_mdio_writeread(pc, BCMN_CORE_PCI_MDIO_BLK1,
-					 BCMN_CORE_PCI_MDIO_BLK1_MGMT1, 0x7F64);
-		bcmn_pcie_mdio_writeread(pc, BCMN_CORE_PCI_MDIO_BLK1,
-					 BCMN_CORE_PCI_MDIO_BLK1_MGMT3, data);
-	} else if (pc->core->id.rev >= 21 && pc->core->id.rev <= 22) {
-		data = up ? 0x75 : 0x7D;
-		bcmn_pcie_mdio_writeread(pc, BCMN_CORE_PCI_MDIO_BLK1,
-					 BCMN_CORE_PCI_MDIO_BLK1_MGMT1, 0x7E65);
-		bcmn_pcie_mdio_writeread(pc, BCMN_CORE_PCI_MDIO_BLK1,
-					 BCMN_CORE_PCI_MDIO_BLK1_MGMT3, data);
-	}
+	bcmn_core_pci_clientmode_init(pc);
 }
 
 static void bcmn_core_pci_extend_L1timer(struct bcmn_drv_pci *pc, bool extend)

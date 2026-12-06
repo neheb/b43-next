@@ -18,7 +18,6 @@
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
 
-
 /* contains the number the next bus should get. */
 static unsigned int bcmn_bus_next_num;
 
@@ -120,17 +119,6 @@ static void bcmn_release_core_dev(struct device *dev)
 	kfree(core);
 }
 
-static bool bcmn_is_core_needed_early(u16 core_id)
-{
-	switch (core_id) {
-	case BCMN_CORE_NS_NAND:
-	case BCMN_CORE_NS_QSPI:
-		return true;
-	}
-
-	return false;
-}
-
 static struct device_node *bcmn_of_find_child_device(struct device *parent,
 						     struct bcmn_device *core)
 {
@@ -205,29 +193,6 @@ static void bcmn_of_fill_device(struct device *parent,
 	of_dma_configure(&core->dev, node, false);
 }
 
-unsigned int bcmn_core_irq(struct bcmn_device *core, int num)
-{
-	struct bcmn_bus *bus = core->bus;
-	unsigned int mips_irq;
-
-	switch (bus->hosttype) {
-	case BCMN_HOSTTYPE_PCI:
-		return bus->host_pci->irq;
-	case BCMN_HOSTTYPE_SOC:
-		if (bus->drv_mips.core && num == 0) {
-			mips_irq = bcmn_core_mips_irq(core);
-			return mips_irq <= 4 ? mips_irq + 2 : 0;
-		}
-		if (bus->dev)
-			return bcmn_of_get_irq(bus->dev, core, num);
-		return 0;
-	case BCMN_HOSTTYPE_SDIO:
-		return 0;
-	}
-
-	return 0;
-}
-
 void bcmn_prepare_core(struct bcmn_bus *bus, struct bcmn_device *core)
 {
 	device_initialize(&core->dev);
@@ -280,10 +245,9 @@ static void bcmn_register_core(struct bcmn_bus *bus, struct bcmn_device *core)
 	core->dev_registered = true;
 }
 
-static int bcmn_register_devices(struct bcmn_bus *bus)
+static void bcmn_register_devices(struct bcmn_bus *bus)
 {
 	struct bcmn_device *core;
-	int err;
 
 	list_for_each_entry(core, &bus->cores, list) {
 		struct device_node *np;
@@ -292,69 +256,18 @@ static int bcmn_register_devices(struct bcmn_bus *bus)
 		switch (core->id.id) {
 		case BCMN_CORE_4706_CHIPCOMMON:
 		case BCMN_CORE_CHIPCOMMON:
-		case BCMN_CORE_NS_CHIPCOMMON_B:
 		case BCMN_CORE_PCI:
 		case BCMN_CORE_PCIE:
 		case BCMN_CORE_PCIE2:
-		case BCMN_CORE_MIPS_74K:
-		case BCMN_CORE_4706_MAC_GBIT_COMMON:
 			continue;
 		}
-
-		/* Early cores were already registered */
-		if (bcmn_is_core_needed_early(core->id.id))
-			continue;
 
 		np = core->dev.of_node;
 		if (np && !of_device_is_available(np))
 			continue;
 
-		/* Only first GMAC core on BCM4706 is connected and working */
-		if (core->id.id == BCMN_CORE_4706_MAC_GBIT &&
-		    core->core_unit > 0)
-			continue;
-
 		bcmn_register_core(bus, core);
 	}
-
-#ifdef CONFIG_BCMN_PFLASH
-	if (bus->drv_cc.pflash.present) {
-		err = platform_device_register(&bcmn_pflash_dev);
-		if (err)
-			bcmn_err(bus, "Error registering parallel flash\n");
-	}
-#endif
-
-#ifdef CONFIG_BCMN_SFLASH
-	if (bus->drv_cc.sflash.present) {
-		err = platform_device_register(&bcmn_sflash_dev);
-		if (err)
-			bcmn_err(bus, "Error registering serial flash\n");
-	}
-#endif
-
-#ifdef CONFIG_BCMN_NFLASH
-	if (bus->drv_cc.nflash.present) {
-		err = platform_device_register(&bcmn_nflash_dev);
-		if (err)
-			bcmn_err(bus, "Error registering NAND flash\n");
-	}
-#endif
-	err = bcmn_gpio_init(&bus->drv_cc);
-	if (err == -ENOTSUPP)
-		bcmn_debug(bus, "GPIO driver not activated\n");
-	else if (err) {
-		bcmn_err(bus, "Error registering GPIO driver: %i\n", err);
-		return err;
-	}
-
-	if (bus->hosttype == BCMN_HOSTTYPE_SOC) {
-		err = bcmn_chipco_watchdog_register(&bus->drv_cc);
-		if (err)
-			bcmn_err(bus, "Error registering watchdog driver\n");
-	}
-
-	return 0;
 }
 
 void bcmn_unregister_cores(struct bcmn_bus *bus)
@@ -367,8 +280,6 @@ void bcmn_unregister_cores(struct bcmn_bus *bus)
 		list_del(&core->list);
 		device_unregister(&core->dev);
 	}
-	if (bus->hosttype == BCMN_HOSTTYPE_SOC)
-		platform_device_unregister(bus->drv_cc.watchdog);
 
 	/* Now no one uses internally-handled cores, we can free them */
 	list_for_each_entry_safe(core, tmp, &bus->cores, list) {
@@ -406,12 +317,6 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 	if (bus->dev)
 		of_platform_default_populate(bus->dev->of_node, NULL, bus->dev);
 
-	/* Cores providing flash access go before SPROM init */
-	list_for_each_entry(core, &bus->cores, list) {
-		if (bcmn_is_core_needed_early(core->id.id))
-			bcmn_register_core(bus, core);
-	}
-
 	/* Try to get SPROM */
 	err = bcmn_sprom_get(bus);
 	if (err == -ENOENT) {
@@ -424,20 +329,6 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 	if (core) {
 		bus->drv_cc.core = core;
 		bcmn_core_chipcommon_init(&bus->drv_cc);
-	}
-
-	/* Init CC core */
-	core = bcmn_find_core(bus, BCMN_CORE_NS_CHIPCOMMON_B);
-	if (core) {
-		bus->drv_cc_b.core = core;
-		bcmn_core_chipcommon_b_init(&bus->drv_cc_b);
-	}
-
-	/* Init MIPS core */
-	core = bcmn_find_core(bus, BCMN_CORE_MIPS_74K);
-	if (core) {
-		bus->drv_mips.core = core;
-		bcmn_core_mips_init(&bus->drv_mips);
 	}
 
 	/* Init PCIE core */
@@ -461,13 +352,6 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 		bcmn_core_pcie2_init(&bus->drv_pcie2);
 	}
 
-	/* Init GBIT MAC COMMON core */
-	core = bcmn_find_core(bus, BCMN_CORE_4706_MAC_GBIT_COMMON);
-	if (core) {
-		bus->drv_gmac_cmn.core = core;
-		bcmn_core_gmac_cmn_init(&bus->drv_gmac_cmn);
-	}
-
 	/* Register found cores */
 	bcmn_register_devices(bus);
 
@@ -478,53 +362,7 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 
 void bcmn_bus_unregister(struct bcmn_bus *bus)
 {
-	int err;
-
-	err = bcmn_gpio_unregister(&bus->drv_cc);
-	if (err == -EBUSY)
-		bcmn_err(bus, "Some GPIOs are still in use.\n");
-	else if (err)
-		bcmn_err(bus, "Can not unregister GPIO driver: %i\n", err);
-
-	bcmn_core_chipcommon_b_free(&bus->drv_cc_b);
-
 	bcmn_unregister_cores(bus);
-}
-
-/*
- * This is a special version of bus registration function designed for SoCs.
- * It scans bus and performs basic initialization of main cores only.
- * Please note it requires memory allocation, however it won't try to sleep.
- */
-int __init bcmn_bus_early_register(struct bcmn_bus *bus)
-{
-	int err;
-	struct bcmn_device *core;
-
-	/* Scan for devices (cores) */
-	err = bcmn_bus_scan(bus);
-	if (err) {
-		bcmn_err(bus, "Failed to scan bus: %d\n", err);
-		return -1;
-	}
-
-	/* Early init CC core */
-	core = bcmn_find_core(bus, bcmn_cc_core_id(bus));
-	if (core) {
-		bus->drv_cc.core = core;
-		bcmn_core_chipcommon_early_init(&bus->drv_cc);
-	}
-
-	/* Early init MIPS core */
-	core = bcmn_find_core(bus, BCMN_CORE_MIPS_74K);
-	if (core) {
-		bus->drv_mips.core = core;
-		bcmn_core_mips_early_init(&bus->drv_mips);
-	}
-
-	bcmn_info(bus, "Early bus registered\n");
-
-	return 0;
 }
 
 int bcmn_bus_suspend(struct bcmn_bus *bus)
@@ -665,11 +503,6 @@ int __init bcmn_modinit(void)
 	if (err)
 		return err;
 
-	err = bcmn_host_soc_register_driver();
-	if (err) {
-		pr_err("SoC host initialization failed\n");
-		err = 0;
-	}
 	err = bcmn_host_soc_bcm6362_register_driver();
 	if (err) {
 		pr_err("BCM6362 WLAN host initialization failed\n");
@@ -692,6 +525,6 @@ void bcmn_modexit(void)
 	bcmn_host_pci_exit();
 #endif
 	bcmn_host_soc_bcm6362_unregister_driver();
-	bcmn_host_soc_unregister_driver();
+
 	bus_unregister(&bcmn_bus_type);
 }

@@ -5,12 +5,9 @@
 #include <linux/pci.h>
 #include <linux/mod_devicetable.h>
 
-#include <bcma-next/bcmn_driver_arm_c9.h>
 #include <bcma-next/bcmn_driver_chipcommon.h>
 #include <bcma-next/bcmn_driver_pci.h>
 #include <bcma-next/bcmn_driver_pcie2.h>
-#include <bcma-next/bcmn_driver_mips.h>
-#include <bcma-next/bcmn_driver_gmac_cmn.h>
 #include <ssb-next/ssbn.h> /* SPROM sharing */
 
 #include <bcma-next/bcmn_regs.h>
@@ -367,11 +364,8 @@ struct bcmn_bus {
 	u8 num;
 
 	struct bcmn_drv_cc drv_cc;
-	struct bcmn_drv_cc_b drv_cc_b;
 	struct bcmn_drv_pci drv_pci[2];
 	struct bcmn_drv_pcie2 drv_pcie2;
-	struct bcmn_drv_mips drv_mips;
-	struct bcmn_drv_gmac_cmn drv_gmac_cmn;
 
 	/* We decided to share SPROM struct with SSB as long as we do not need
 	 * any hacks for BCMA. This simplifies drivers code. */
@@ -502,7 +496,5 @@ extern u32 bcmn_chipco_pll_read(struct bcmn_drv_cc *cc, u32 offset);
 #define  BCMN_DMA_TRANSLATION_DMA32_CMT	0x40000000 /* Client Mode Translation for 32-bit DMA */
 #define  BCMN_DMA_TRANSLATION_DMA64_CMT	0x80000000 /* Client Mode Translation for 64-bit DMA */
 extern u32 bcmn_core_dma_translation(struct bcmn_device *core);
-
-extern unsigned int bcmn_core_irq(struct bcmn_device *core, int num);
 
 #endif /* LINUX_BCMN_H_ */

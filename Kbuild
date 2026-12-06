@@ -142,7 +142,7 @@ endif
 ifeq ($(CONFIG_B43_NEXT_BCMA),y)
 b43-next-y += $(addprefix bcma-next/, \
 	main.o scan.o core.o sprom.o \
-	driver_chipcommon.o driver_chipcommon_pmu.o driver_chipcommon_b.o)
+	driver_chipcommon.o driver_chipcommon_pmu.o)
 b43-next-$(CONFIG_BCMN_DRIVER_PCI) += bcma-next/driver_pci.o bcma-next/driver_pcie2.o
 b43-next-$(CONFIG_BCMN_HOST_PCI) += bcma-next/host_pci.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCM6362) += bcma-next/host_soc_bcm6362.o

@@ -529,41 +529,6 @@ u32 bcmn_pmu_get_bus_clock(struct bcmn_drv_cc *cc)
 	return BCMN_CC_PMU_HT_CLOCK;
 }
 
-/* query cpu clock frequency for PMU-enabled chipcommon */
-u32 bcmn_pmu_get_cpu_clock(struct bcmn_drv_cc *cc)
-{
-	struct bcmn_bus *bus = cc->core->bus;
-
-	if (bus->chipinfo.id == BCMN_CHIP_ID_BCM53572)
-		return 300000000;
-
-	/* New PMUs can have different clock for bus and CPU */
-	if (cc->pmu.rev >= 5) {
-		u32 pll;
-		switch (bus->chipinfo.id) {
-		case BCMN_CHIP_ID_BCM4706:
-			return bcmn_pmu_pll_clock_bcm4706(cc,
-						BCMN_CC_PMU4706_MAINPLL_PLL0,
-						BCMN_CC_PMU5_MAINPLL_CPU);
-		case BCMN_CHIP_ID_BCM5356:
-			pll = BCMN_CC_PMU5356_MAINPLL_PLL0;
-			break;
-		case BCMN_CHIP_ID_BCM5357:
-		case BCMN_CHIP_ID_BCM4749:
-			pll = BCMN_CC_PMU5357_MAINPLL_PLL0;
-			break;
-		default:
-			pll = BCMN_CC_PMU4716_MAINPLL_PLL0;
-			break;
-		}
-
-		return bcmn_pmu_pll_clock(cc, pll, BCMN_CC_PMU5_MAINPLL_CPU);
-	}
-
-	/* On old PMUs CPU has the same clock as the bus */
-	return bcmn_pmu_get_bus_clock(cc);
-}
-
 static void bcmn_pmu_spuravoid_pll_write(struct bcmn_drv_cc *cc, u32 offset,
 					 u32 value)
 {

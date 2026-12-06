@@ -571,44 +571,6 @@ struct bcmn_chipcommon_pmu {
 	u32 crystalfreq;	/* The active crystal frequency (in kHz) */
 };
 
-#ifdef CONFIG_BCMN_PFLASH
-struct bcmn_pflash {
-	bool present;
-};
-#endif
-
-#ifdef CONFIG_BCMN_SFLASH
-struct mtd_info;
-
-struct bcmn_sflash {
-	bool present;
-	u32 blocksize;
-	u16 numblocks;
-	u32 size;
-};
-#endif
-
-#ifdef CONFIG_BCMN_NFLASH
-struct bcmn_nflash {
-	/* Must be the fist member for the brcmnand driver to
-	 * de-reference that structure.
-	 */
-	struct brcmnand_platform_data brcmnand_info;
-	bool present;
-	bool boot;		/* This is the flash the SoC boots from */
-};
-#endif
-
-#ifdef CONFIG_BCMN_DRIVER_MIPS
-struct bcmn_serial_port {
-	void *regs;
-	unsigned long clockspeed;
-	unsigned int irq;
-	unsigned int baud_base;
-	unsigned int reg_shift;
-};
-#endif /* CONFIG_BCMN_DRIVER_MIPS */
-
 struct bcmn_drv_cc {
 	struct bcmn_device *core;
 	u32 status;
@@ -619,34 +581,9 @@ struct bcmn_drv_cc {
 	/* Fast Powerup Delay constant */
 	u16 fast_pwrup_delay;
 	struct bcmn_chipcommon_pmu pmu;
-#ifdef CONFIG_BCMN_PFLASH
-	struct bcmn_pflash pflash;
-#endif
-#ifdef CONFIG_BCMN_SFLASH
-	struct bcmn_sflash sflash;
-#endif
-#ifdef CONFIG_BCMN_NFLASH
-	struct bcmn_nflash nflash;
-#endif
-
-#ifdef CONFIG_BCMN_DRIVER_MIPS
-	int nr_serial_ports;
-	struct bcmn_serial_port serial_ports[4];
-#endif /* CONFIG_BCMN_DRIVER_MIPS */
-	u32 ticks_per_ms;
-	struct platform_device *watchdog;
 
 	/* Lock for GPIO register access. */
 	spinlock_t gpio_lock;
-#ifdef CONFIG_BCMN_DRIVER_GPIO
-	struct gpio_chip gpio;
-#endif
-};
-
-struct bcmn_drv_cc_b {
-	struct bcmn_device *core;
-	u8 setup_done:1;
-	void __iomem *mii;
 };
 
 /* Register access */
@@ -675,23 +612,11 @@ struct bcmn_drv_cc_b {
 #define bcmn_pmu_maskset32(cc, offset, mask, set) \
 	bcmn_pmu_write32(cc, offset, (bcmn_pmu_read32(cc, offset) & (mask)) | (set))
 
-extern u32 bcmn_chipco_watchdog_timer_set(struct bcmn_drv_cc *cc, u32 ticks);
-
 extern u32 bcmn_chipco_get_alp_clock(struct bcmn_drv_cc *cc);
 
-void bcmn_chipco_irq_mask(struct bcmn_drv_cc *cc, u32 mask, u32 value);
-
-u32 bcmn_chipco_irq_status(struct bcmn_drv_cc *cc, u32 mask);
-
-/* Chipcommon GPIO pin access. */
-u32 bcmn_chipco_gpio_in(struct bcmn_drv_cc *cc, u32 mask);
 u32 bcmn_chipco_gpio_out(struct bcmn_drv_cc *cc, u32 mask, u32 value);
 u32 bcmn_chipco_gpio_outen(struct bcmn_drv_cc *cc, u32 mask, u32 value);
 u32 bcmn_chipco_gpio_control(struct bcmn_drv_cc *cc, u32 mask, u32 value);
-u32 bcmn_chipco_gpio_intmask(struct bcmn_drv_cc *cc, u32 mask, u32 value);
-u32 bcmn_chipco_gpio_polarity(struct bcmn_drv_cc *cc, u32 mask, u32 value);
-u32 bcmn_chipco_gpio_pullup(struct bcmn_drv_cc *cc, u32 mask, u32 value);
-u32 bcmn_chipco_gpio_pulldown(struct bcmn_drv_cc *cc, u32 mask, u32 value);
 
 /* PMU support */
 extern void bcmn_chipco_pll_write(struct bcmn_drv_cc *cc, u32 offset,
@@ -705,7 +630,5 @@ extern void bcmn_chipco_regctl_maskset(struct bcmn_drv_cc *cc,
 extern void bcmn_pmu_spuravoid_pllupdate(struct bcmn_drv_cc *cc, int spuravoid);
 
 extern u32 bcmn_pmu_get_bus_clock(struct bcmn_drv_cc *cc);
-
-void bcmn_chipco_b_mii_write(struct bcmn_drv_cc_b *ccb, u32 offset, u32 value);
 
 #endif /* LINUX_BCMN_DRIVER_CC_H_ */
