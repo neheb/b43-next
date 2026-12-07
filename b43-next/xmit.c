@@ -1861,6 +1861,44 @@ static int b43_rx_rate_ac(struct b43_plcp_hdr6 *plcp, u16 phystat0,
 	}
 }
 
+/*
+ * On the AC only the first MPDU of a VHT A-MPDU carries its VHT-SIG-A; the
+ * six PLCP bytes of the others are zeros (egc112's BCM4360 uploads in issue
+ * 87: 97-98% of the MPDUs), which decode as MCS 0, one stream, 20 MHz. A
+ * real VHT-SIG-A is never all zeros, as its reserved bits 2 and 23 are ones.
+ * Keep the first MPDU's VHT-SIG-A for the others of its PPDU, known by the
+ * same receive time and sender, so that they report their real rate and are
+ * charged the airtime they took.
+ */
+static struct b43_plcp_hdr6 *b43_rx_vht_siga(struct b43_wldev *dev,
+					     struct b43_plcp_hdr6 *plcp,
+					     const struct sk_buff *skb,
+					     const struct ieee80211_rx_status *status,
+					     u16 mactime)
+{
+	const struct ieee80211_hdr *hdr = (const void *)skb->data;
+
+	if (skb->len < offsetofend(struct ieee80211_hdr, addr2) + FCS_LEN) {
+		dev->rx_vht_valid = false;
+		return plcp;
+	}
+	if (get_unaligned_le32(plcp->raw) || get_unaligned_le16(plcp->raw + 4)) {
+		dev->rx_vht_valid = !(status->flag & (RX_FLAG_FAILED_FCS_CRC |
+						      RX_FLAG_FAILED_PLCP_CRC));
+		if (dev->rx_vht_valid) {
+			memcpy(dev->rx_vht_siga, plcp->raw,
+			       sizeof(dev->rx_vht_siga));
+			ether_addr_copy(dev->rx_vht_ta, hdr->addr2);
+			dev->rx_vht_mactime = mactime;
+		}
+		return plcp;
+	}
+	if (dev->rx_vht_valid && dev->rx_vht_mactime == mactime &&
+	    ether_addr_equal(dev->rx_vht_ta, hdr->addr2))
+		return (struct b43_plcp_hdr6 *)dev->rx_vht_siga;
+	return plcp;
+}
+
 /* The PSDU length in a PLCP header. */
 static unsigned int b43_rx_psdu_len(const u8 *plcp, u16 phystat0)
 {
@@ -2269,6 +2307,12 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		break;
 	}
 
+	if (phytype == B43_PHYTYPE_AC) {
+		if ((phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_VHT)
+			plcp = b43_rx_vht_siga(dev, plcp, skb, &status, mactime);
+		else
+			dev->rx_vht_valid = false;
+	}
 	if (fh->rx_rate) {
 		rate_idx = fh->rx_rate(plcp, phystat0, rx_5ghz, &status);
 	} else if (ht && (phystat0 & B43_RX_PHYST0_PRE_N)) {

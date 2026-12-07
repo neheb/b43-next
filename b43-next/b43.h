@@ -1027,6 +1027,14 @@ struct b43_wldev {
 	u8 rx_air_ta[ETH_ALEN];
 	u16 rx_air_mactime;
 	bool rx_air_valid;
+	/*
+	 * The AC's VHT-SIG-A of the PPDU being received, with its receive
+	 * time and sender, protected by wl->mutex.
+	 */
+	u8 rx_vht_siga[6];
+	u8 rx_vht_ta[ETH_ALEN];
+	u16 rx_vht_mactime;
+	bool rx_vht_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
 	bool ampdu_txstat_pending;
